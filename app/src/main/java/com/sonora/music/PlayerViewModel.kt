@@ -37,7 +37,7 @@ enum class SyncState { Idle, Running, Done, Failed }
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Profilo locale, Mi piace, playlist e impostazioni. */
-    val store = Store(app)
+    val store = Store(app).also { NotifBridge.store = it }
 
     // --- Navigazione ---
     var playerOpen by mutableStateOf(false)
@@ -55,6 +55,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var commentsOpen by mutableStateOf(false)
     var dedOpen by mutableStateOf(false)
     var mashupOpen by mutableStateOf(false)
+    var toolsOpen by mutableStateOf(false)
+    var speed by mutableStateOf(1f)
+        private set
+    var pitch by mutableStateOf(1f)
+        private set
+
+    /** Velocità e tono (come in ArchiveTune): indipendenti l'uno dall'altro. */
+    fun setSpeedPitch(s: Float, p: Float) {
+        speed = s.coerceIn(0.5f, 2f); pitch = p.coerceIn(0.5f, 2f)
+        controller?.playbackParameters = androidx.media3.common.PlaybackParameters(speed, pitch)
+    }
+
+    /** minutes: 0 = spento, -1 = a fine brano. */
+    fun setSleep(minutes: Int) {
+        controller?.sendCustomCommand(
+            androidx.media3.session.SessionCommand(CMD_SLEEP, android.os.Bundle.EMPTY),
+            android.os.Bundle().apply { putInt("min", minutes) }
+        )
+    }
     var dedicateTrack by mutableStateOf<Track?>(null)
     var translateOn by mutableStateOf(false)
     var translation by mutableStateOf<List<String>?>(null)

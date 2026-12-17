@@ -9,6 +9,10 @@
 - Reports weigh more when they come from moderators, and the admin's report hides a comment right away
 - Fix: the AI rating card (overall pie chart, per-song scores) no longer disappears after showing: it keeps the last rating, caches it in memory, and offers a retry if the request fails
 - "Sync now" button in Settings → Info: favorites and playlists created in the app are the same on all your phones
+- Notification player: Like and Shuffle buttons next to previous/play/next, and the status-bar icon is now the Sonora logo (not the play triangle)
+- Sleep timer (15–90 min or end of the song) from the new timer button in the player; it works even with the app closed
+- Speed and pitch sliders (0.5x–2x) in the same sheet
+- Support for external equalizers like ViPER FX, Wavelet or the system equalizer: Sonora shares its audio session with them, plus an "External equalizer" button in the player and in Settings
 - Fix: the Pages workflow no longer fails if site/ is missing
 - New download page (realmike0.github.io/sonora) with features, F-Droid/Obtainium links; the web player moves to /sonora/web/
 - Fix: crash when playing a song on Android 12 and older (Android 10 included)

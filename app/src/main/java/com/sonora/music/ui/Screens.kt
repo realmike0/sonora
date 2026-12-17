@@ -285,6 +285,7 @@ fun SonoraScreen(vm: PlayerViewModel) {
         }
     }
 
+    if (vm.toolsOpen) PlayerToolsSheet(vm, onDismiss = { vm.toolsOpen = false })
     if (vm.queueOpen) QueueSheet(vm, onDismiss = { vm.queueOpen = false })
     if (vm.commentsOpen) CommentsSheet(vm, onDismiss = { vm.commentsOpen = false })
     if (vm.dedOpen) DedicationsSheet(vm, onDismiss = { vm.dedOpen = false })

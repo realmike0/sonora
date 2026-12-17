@@ -299,7 +299,10 @@ private fun SettingsPage(vm: PlayerViewModel, page: String, onBack: () -> Unit, 
             "player" -> {
                 SettingsCard(tr("Testi")) { LyricsSourcePicker(store) }
                 SettingsCard(tr("Qualità audio")) { AudioQualitySection() }
-                SettingsCard(tr("Equalizzatore")) { EqualizerSection() }
+                SettingsCard(tr("Equalizzatore")) {
+                    EqualizerSection()
+                    androidx.compose.material3.TextButton(onClick = { openExternalEq(context) }) { Text(tr("Equalizzatore esterno (ViPER FX…)")) }
+                }
                 SettingsCard(tr("Dissolvenza avanzata")) { FadeSection() }
             }
             "advanced" -> {

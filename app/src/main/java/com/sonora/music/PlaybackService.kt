@@ -14,10 +14,35 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+
+/** Ponte tra il servizio e l'app: il Mi piace dalla notifica usa lo stesso archivio dell'interfaccia. */
+object NotifBridge {
+    @Volatile var store: Store? = null
+}
+
+/** Timer di sospensione: la musica si ferma allo scadere (o a fine brano). Vive nel servizio, quindi funziona anche ad app chiusa. */
+object SleepTimer {
+    var endAt by mutableLongStateOf(0L)
+    var endOfTrack by mutableStateOf(false)
+    val active get() = endAt > 0L || endOfTrack
+}
+
+const val CMD_LIKE = "sonora.like"
+const val CMD_SHUFFLE = "sonora.shuffle"
+const val CMD_SLEEP = "sonora.sleep"
 
 const val TRACK_SCHEME = "ytm"
 
@@ -39,6 +64,71 @@ class PlaybackService : MediaSessionService() {
     private var retriedId: String? = null
     private val handler = Handler(Looper.getMainLooper())
     private var fadeTick: Runnable? = null
+    private val localStore by lazy { Store(this) }
+    private val sleepRun = Runnable {
+        session?.player?.pause()
+        SleepTimer.endAt = 0L
+    }
+
+    private fun likeStore(): Store = NotifBridge.store ?: localStore
+
+    /** Tasti extra della notifica: Mi piace e casuale (accanto a precedente, play e successivo). */
+    private fun refreshButtons() {
+        val s = session ?: return
+        val p = s.player
+        val id = p.currentMediaItem?.mediaId
+        val liked = id != null && likeStore().isLiked(id)
+        val like = CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+            .setDisplayName(if (liked) "Non mi piace più" else "Mi piace")
+            .setSessionCommand(SessionCommand(CMD_LIKE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+        val shuffle = CommandButton.Builder(if (p.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+            .setDisplayName("Casuale")
+            .setSessionCommand(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+        s.setMediaButtonPreferences(ImmutableList.of(like, shuffle))
+    }
+
+    private fun toggleLikeNow() {
+        val item = session?.player?.currentMediaItem ?: return
+        val md = item.mediaMetadata
+        val t = Track(
+            item.mediaId, md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(),
+            md.artworkUri?.toString(), (md.durationMs ?: 0L) / 1000
+        )
+        likeStore().toggleLike(t)
+        refreshButtons()
+    }
+
+    private fun setSleep(minutes: Int) {
+        handler.removeCallbacks(sleepRun)
+        SleepTimer.endOfTrack = false
+        SleepTimer.endAt = 0L
+        if (minutes > 0) {
+            SleepTimer.endAt = System.currentTimeMillis() + minutes * 60_000L
+            handler.postDelayed(sleepRun, minutes * 60_000L)
+        } else if (minutes < 0) {
+            SleepTimer.endOfTrack = true
+        }
+    }
+
+    /** Dice agli equalizzatori esterni (ViPER FX, Wavelet, equalizzatore di sistema) a quale sessione audio agganciarsi. */
+    private fun announceSession(id: Int, open: Boolean) {
+        if (id == 0 || id == -1) return
+        runCatching {
+            sendBroadcast(
+                Intent(
+                    if (open) android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION
+                    else android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION
+                )
+                    .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, id)
+                    .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    .putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
+            )
+        }
+    }
 
     // Dissolvenza vera: un secondo player "ombra" suona la coda del brano che esce mentre il principale parte con il successivo.
     private var ghost: ExoPlayer? = null
@@ -72,23 +162,36 @@ class PlaybackService : MediaSessionService() {
         // Equalizzatore sulla sessione audio del player.
         Eq.attach(this, player.audioSessionId)
         AudioHaptics.attach(this, player.audioSessionId)
+        Eq.currentSession = player.audioSessionId
+        announceSession(player.audioSessionId, true)
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioSessionIdChanged(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
                 audioSessionId: Int
             ) {
+                announceSession(Eq.currentSession, false)
                 Eq.attach(this@PlaybackService, audioSessionId)
                 AudioHaptics.attach(this@PlaybackService, audioSessionId)
+                Eq.currentSession = audioSessionId
+                announceSession(audioSessionId, true)
             }
         })
 
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retriedId = null
+                refreshButtons()
+                // Timer "a fine brano": il brano è finito, si ferma qui.
+                if (SleepTimer.endOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    SleepTimer.endOfTrack = false
+                    player.pause()
+                }
                 if (mediaItem?.mediaId != ghostForId) ghostForId = null
                 // Salva il brano intero in cache mentre lo ascolti (non per il video).
                 if (!VideoMode.on) mediaItem?.let { AudioStore.fillCache(it.mediaId) }
             }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = refreshButtons()
 
             override fun onPlayerError(error: PlaybackException) {
                 val id = player.currentMediaItem?.mediaId ?: return
@@ -180,6 +283,34 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             .setCallback(object : MediaSession.Callback {
+                override fun onConnect(mediaSession: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .add(SessionCommand(CMD_LIKE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_SLEEP, Bundle.EMPTY))
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession)
+                        .setAvailableSessionCommands(cmds)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    when (customCommand.customAction) {
+                        CMD_LIKE -> toggleLikeNow()
+                        CMD_SHUFFLE -> {
+                            val p = mediaSession.player
+                            p.shuffleModeEnabled = !p.shuffleModeEnabled
+                        }
+                        CMD_SLEEP -> setSleep(args.getInt("min", 0))
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
                 // I controller inviano solo mediaId + metadati: qui aggiungiamo l'URI.
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
@@ -193,6 +324,13 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+        // L'icona nella barra di stato è quella di Sonora (non il triangolo del play).
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().also {
+                it.setSmallIcon(R.drawable.ic_stat_sonora)
+            }
+        )
+        refreshButtons()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -260,6 +398,10 @@ class PlaybackService : MediaSessionService() {
         fadeTick?.let { handler.removeCallbacks(it) }
         ghost?.release()
         ghost = null
+        handler.removeCallbacks(sleepRun)
+        SleepTimer.endAt = 0L
+        SleepTimer.endOfTrack = false
+        announceSession(Eq.currentSession, false)
         Eq.release()
         AudioHaptics.release()
         session?.run {

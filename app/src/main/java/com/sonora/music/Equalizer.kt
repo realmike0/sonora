@@ -11,6 +11,8 @@ object Eq {
     private var bass: BassBoost? = null
     private var loud: LoudnessEnhancer? = null
     private var sessionId = 0
+    /** Sessione audio del player: serve per aprire equalizzatori esterni (ViPER FX e simili). */
+    @Volatile var currentSession = 0
     private lateinit var prefs: android.content.SharedPreferences
 
     class Info(val bands: Int, val minMb: Int, val maxMb: Int, val freqsHz: List<Int>, val presets: List<String>)

@@ -21,6 +21,7 @@
     <uses-permission android:name="com.sonora.framework.permission.ACCOUNTS" />
     <queries>
         <package android:name="com.sonora.framework" />
+        <intent><action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" /></intent>
     </queries>
 
     <application
