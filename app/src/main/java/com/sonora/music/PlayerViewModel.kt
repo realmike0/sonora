@@ -654,6 +654,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }, onDown = { fatal ->
+            if (fatal == null) roomMsg = "Connessione al server in corso… (se resta così, aggiorna il server)"
             if (fatal != null) {
                 roomMsg = fatal
                 roomSock?.close(); roomSock = null; roomCode = null; roomHost = false
@@ -677,6 +678,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val st = myLiveState() ?: throw java.io.IOException("Avvia prima un brano")
                 openRoom(SonoraId.roomCreate(getApplication(), st))
+                roomHost = true // l'ho creata io; il server lo conferma subito dopo
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
