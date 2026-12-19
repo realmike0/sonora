@@ -611,6 +611,155 @@ async function moderate(env, text) {
     return { ok: true }; // se l'AI non risponde, restano i filtri semplici e le segnalazioni
   }
 }
+
+// ───────── Sonora Connect (telecomando tra i tuoi dispositivi), ascolto insieme e playlist della community ─────────
+const CONN_CMDS = new Set(["toggle", "play", "pause", "next", "prev", "seek"]);
+function cleanState(st) {
+  if (!st || typeof st !== "object" || typeof st.id !== "string") return null;
+  return {
+    id: st.id.slice(0, 20), title: clean(st.title, 200), artist: clean(st.artist, 200), thumb: clean(st.thumb, 400),
+    pos: Math.max(0, +st.pos || 0), dur: Math.max(0, +st.dur || 0), playing: !!st.playing,
+  };
+}
+function cleanTracks(arr, max) {
+  return (Array.isArray(arr) ? arr : []).slice(0, max).filter((t) => t && typeof t.id === "string" && /^[\w-]{6,20}$/.test(t.id)).map((t) => ({
+    id: t.id, title: clean(t.title, 200), artist: clean(t.artist, 200), thumb: clean(t.thumb, 400), dur: Math.max(0, +t.dur || 0),
+  }));
+}
+async function liveRoutes(req, env, path, url) {
+  // L'elenco delle playlist della community si legge senza account.
+  if (req.method === "GET" && path === "/v1/community/playlists") {
+    const q = clean(url.searchParams.get("q"), 40).toLowerCase();
+    const uid = await sidFrom(req, env);
+    const rows = q
+      ? await env.DB.prepare("SELECT id,user_id,author,name,descr,n,ts,saves FROM sid_shpl WHERE hidden=0 AND lower(name) LIKE ? ORDER BY ts DESC LIMIT 40").bind("%" + q.replace(/[%_]/g, "") + "%").all()
+      : await env.DB.prepare("SELECT id,user_id,author,name,descr,n,ts,saves FROM sid_shpl WHERE hidden=0 ORDER BY ts DESC LIMIT 40").all();
+    return J({ items: rows.results.map((r) => ({ id: r.id, author: r.author, name: r.name, descr: r.descr, count: r.n, ts: r.ts, saves: r.saves, mine: !!uid && r.user_id === uid })) });
+  }
+  let m = path.match(/^\/v1\/community\/playlists\/([a-f0-9]{16})$/);
+  if (m && req.method === "GET") {
+    const r = await env.DB.prepare("SELECT name,tracks FROM sid_shpl WHERE id=? AND hidden=0").bind(m[1]).first();
+    if (!r) return err("Playlist non trovata", 404);
+    return J({ name: r.name, tracks: JSON.parse(r.tracks || "[]") });
+  }
+  const uid = await sidFrom(req, env);
+  if (!uid) return err("Accedi con Sonora ID", 401);
+
+  // ── Playlist della community
+  if (req.method === "POST" && path === "/v1/id/community/playlists") {
+    if (!(await isVerified(env, uid))) return err("Verifica la tua email per pubblicare", 403);
+    const susp = await suspendedUntil(env, uid);
+    if (susp) return err(suspMsg(susp), 403);
+    if (await isBanned(env, "user:" + uid)) return err("Non puoi pubblicare", 403);
+    if (await tooMany(env, "shpl:" + uid, 5)) return err("Troppe playlist pubblicate, riprova più tardi", 429);
+    const b = await req.json();
+    const name = clean(b.name, 60), descr = clean(b.descr, 200), author = clean(b.author, 24) || "Anonimo";
+    const tracks = cleanTracks(b.tracks, 200);
+    if (name.length < 2 || tracks.length < 2) return err("Serve un nome e almeno 2 brani");
+    if (BAD_MSG.test([name, descr, author].join(" ").normalize("NFKC"))) return err("Link e contatti non sono ammessi");
+    const mod = await moderate(env, name + " " + descr);
+    if (!mod.ok) return err("Playlist non pubblicata: " + (mod.why || "non rispetta le regole della community"), 422);
+    const id = rnd(8);
+    await env.DB.prepare("INSERT INTO sid_shpl(id,user_id,author,name,descr,tracks,n,ts) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(id, uid, author, name, descr, JSON.stringify(tracks), tracks.length, Date.now()).run();
+    return J({ ok: true, id });
+  }
+  m = path.match(/^\/v1\/id\/community\/playlists\/([a-f0-9]{16})(\/save|\/report)?$/);
+  if (m) {
+    if (req.method === "DELETE" && !m[2]) {
+      const role = (await roleOf(env, uid)).role;
+      if (role === "admin" || role === "mod") await env.DB.prepare("DELETE FROM sid_shpl WHERE id=?").bind(m[1]).run();
+      else await env.DB.prepare("DELETE FROM sid_shpl WHERE id=? AND user_id=?").bind(m[1], uid).run();
+      return J({ ok: true });
+    }
+    if (req.method === "POST" && m[2] === "/save") {
+      await env.DB.prepare("UPDATE sid_shpl SET saves=saves+1 WHERE id=?").bind(m[1]).run();
+      return J({ ok: true });
+    }
+    if (req.method === "POST" && m[2] === "/report") {
+      const role = (await roleOf(env, uid)).role;
+      const w = role === "admin" ? 99 : role === "mod" ? 2 : 1;
+      await env.DB.prepare("INSERT OR IGNORE INTO sid_shpl_rep(pl_id,user_id,w) VALUES(?,?,?)").bind(m[1], uid, w).run();
+      const n = await env.DB.prepare("SELECT COALESCE(SUM(w),0) AS n FROM sid_shpl_rep WHERE pl_id=?").bind(m[1]).first();
+      if (n && n.n >= 3) await env.DB.prepare("UPDATE sid_shpl SET hidden=1 WHERE id=?").bind(m[1]).run();
+      return J({ ok: true });
+    }
+  }
+
+  // ── Sonora Connect: presenza, stato e comandi tra i dispositivi dello stesso account
+  if (req.method === "POST" && path === "/v1/live/ping") {
+    const b = await req.json();
+    const did = clean(b.did, 40), name = clean(b.name, 40) || "Dispositivo";
+    if (!/^[\w-]{6,40}$/.test(did)) return err("Dispositivo non valido");
+    const now = Date.now();
+    const st = cleanState(b.state);
+    await env.DB.prepare("INSERT INTO sid_conn(user_id,did,name,state,last) VALUES(?,?,?,?,?) ON CONFLICT(user_id,did) DO UPDATE SET name=excluded.name,state=excluded.state,last=excluded.last")
+      .bind(uid, did, name, st ? JSON.stringify(st) : "", now).run();
+    const cmds = await env.DB.prepare("SELECT id,cmd,arg FROM sid_cmd WHERE user_id=? AND to_did=? AND ts>? ORDER BY id LIMIT 10").bind(uid, did, now - 60000).all();
+    if (cmds.results.length || Math.random() < 0.05) await env.DB.prepare("DELETE FROM sid_cmd WHERE user_id=? AND (to_did=? OR ts<?)").bind(uid, did, now - 60000).run();
+    const devs = await env.DB.prepare("SELECT did,name,state,last FROM sid_conn WHERE user_id=? AND did<>? AND last>? ORDER BY last DESC LIMIT 10").bind(uid, did, now - 60000).all();
+    return J({
+      now,
+      devices: devs.results.map((d) => ({ did: d.did, name: d.name, last: d.last, state: d.state ? JSON.parse(d.state) : null })),
+      cmds: cmds.results.map((c) => ({ cmd: c.cmd, arg: c.arg })),
+    });
+  }
+  if (req.method === "POST" && path === "/v1/live/cmd") {
+    const b = await req.json();
+    const to = clean(b.to, 40), cmd = clean(b.cmd, 12);
+    if (!/^[\w-]{6,40}$/.test(to) || !CONN_CMDS.has(cmd)) return err("Comando non valido");
+    const dev = await env.DB.prepare("SELECT did FROM sid_conn WHERE user_id=? AND did=?").bind(uid, to).first();
+    if (!dev) return err("Dispositivo non trovato", 404);
+    const pend = await env.DB.prepare("SELECT COUNT(*) AS n FROM sid_cmd WHERE user_id=? AND to_did=?").bind(uid, to).first();
+    if (pend && pend.n >= 20) return err("Troppi comandi in attesa", 429);
+    await env.DB.prepare("INSERT INTO sid_cmd(user_id,to_did,cmd,arg,ts) VALUES(?,?,?,?,?)").bind(uid, to, cmd, clean(b.arg, 20), Date.now()).run();
+    return J({ ok: true });
+  }
+
+  // ── Ascolto insieme: una stanza con codice, comanda chi l'ha creata
+  if (req.method === "POST" && path === "/v1/live/room/create") {
+    if (await tooMany(env, "room:" + uid, 10)) return err("Troppe stanze create, riprova più tardi", 429);
+    const b = await req.json();
+    const st = cleanState(b.state);
+    const now = Date.now();
+    await env.DB.prepare("DELETE FROM sid_room WHERE updated<?").bind(now - 6 * 3600000).run();
+    const abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    let code = "";
+    for (let t = 0; t < 5; t++) {
+      code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => abc[x % abc.length]).join("");
+      const ex = await env.DB.prepare("SELECT code FROM sid_room WHERE code=?").bind(code).first();
+      if (!ex) break;
+      code = "";
+    }
+    if (!code) return err("Riprova", 503);
+    await env.DB.prepare("INSERT INTO sid_room(code,host,state,updated,created) VALUES(?,?,?,?,?)")
+      .bind(code, uid, JSON.stringify({ ...(st || {}), at: now }), now, now).run();
+    return J({ code });
+  }
+  if (req.method === "GET" && path === "/v1/live/room") {
+    const code = clean(url.searchParams.get("code"), 8).toUpperCase();
+    const r = await env.DB.prepare("SELECT host,state,updated FROM sid_room WHERE code=?").bind(code).first();
+    if (!r) return err("Stanza non trovata o chiusa", 404);
+    return J({ now: Date.now(), host: r.host === uid, state: r.state ? JSON.parse(r.state) : null, updated: r.updated });
+  }
+  if (req.method === "POST" && path === "/v1/live/room/set") {
+    const b = await req.json();
+    const code = clean(b.code, 8).toUpperCase();
+    const st = cleanState(b.state);
+    const r = await env.DB.prepare("SELECT host FROM sid_room WHERE code=?").bind(code).first();
+    if (!r) return err("Stanza chiusa", 404);
+    if (r.host !== uid) return err("Solo chi ha creato la stanza la controlla", 403);
+    const now = Date.now();
+    await env.DB.prepare("UPDATE sid_room SET state=?,updated=? WHERE code=?").bind(JSON.stringify({ ...(st || {}), at: now }), now, code).run();
+    return J({ ok: true });
+  }
+  if (req.method === "POST" && path === "/v1/live/room/close") {
+    const b = await req.json();
+    await env.DB.prepare("DELETE FROM sid_room WHERE code=? AND host=?").bind(clean(b.code, 8).toUpperCase(), uid).run();
+    return J({ ok: true });
+  }
+  return err("Non trovato", 404);
+}
 async function commentRoutes(req, env, path, url) {
   if (req.method === "GET" && path === "/v1/comments") {
     const track = clean(url.searchParams.get("track"), 20);
@@ -1079,6 +1228,7 @@ export default {
       if (path.startsWith("/v1/id/inbox")) return await inboxRoutes(req, env, path);
       if (path.startsWith("/v1/id/tickets")) return await ticketRoutes(req, env, path);
       if (path.startsWith("/v1/id/mod/")) return await modRoutes(req, env, path);
+      if (path.startsWith("/v1/live/") || path.startsWith("/v1/community/") || path.startsWith("/v1/id/community/")) return await liveRoutes(req, env, path, url);
       if (path === "/v1/comments" || path.startsWith("/v1/id/comments")) return await commentRoutes(req, env, path, url);
       if (path.startsWith("/v1/id/ded")) return await dedRoutes(req, env, path);
       if (path.startsWith("/v1/id")) return await sonoraId(req, env, path);

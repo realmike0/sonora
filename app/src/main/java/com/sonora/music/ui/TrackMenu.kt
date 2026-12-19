@@ -2,6 +2,7 @@
 
 package com.sonora.music.ui
 
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -129,6 +130,18 @@ fun TrackMenuSheet(vm: PlayerViewModel, track: Track, onDismiss: () -> Unit) {
                 label = if (liked) "Rimuovi dai preferiti" else "Aggiungi ai preferiti"
             ) {
                 store.toggleLike(track)
+            }
+
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            MenuAction(Icons.Rounded.Share, "Condividi link (YouTube Music)") {
+                val link = "https://music.youtube.com/watch?v=${track.id}"
+                ctx.startActivity(
+                    android.content.Intent.createChooser(
+                        android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$link"),
+                        null
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             }
 
             MenuAction(Icons.Rounded.Favorite, "Dedica a qualcuno") {

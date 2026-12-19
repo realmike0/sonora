@@ -340,4 +340,97 @@ object SonoraId {
     suspend fun modAct(c: Context, comment: String, action: String, days: Int = 0, text: String = "") {
         call(c, "POST", "/v1/id/mod/act", JSONObject().put("comment", comment).put("action", action).put("days", days).put("text", text), auth = true)
     }
+
+    // ───────── Sonora Connect, ascolto insieme e playlist della community ─────────
+
+    data class LiveState(
+        val id: String, val title: String, val artist: String, val thumb: String?,
+        val pos: Long, val dur: Long, val playing: Boolean, val at: Long = 0L
+    )
+    data class LiveDevice(val did: String, val name: String, val state: LiveState?)
+    data class LivePing(val now: Long, val devices: List<LiveDevice>, val cmds: List<Pair<String, String>>)
+    data class RoomInfo(val now: Long, val host: Boolean, val state: LiveState?)
+    data class SharedPl(val id: String, val author: String, val name: String, val descr: String, val count: Int, val saves: Int, val mine: Boolean)
+
+    private fun LiveState.json() = JSONObject().put("id", id).put("title", title).put("artist", artist)
+        .put("thumb", thumb ?: "").put("pos", pos).put("dur", dur).put("playing", playing)
+
+    private fun liveState(o: JSONObject?): LiveState? =
+        o?.takeIf { it.optString("id").isNotEmpty() }?.let {
+            LiveState(
+                it.optString("id"), it.optString("title"), it.optString("artist"), it.optString("thumb").ifEmpty { null },
+                it.optLong("pos"), it.optLong("dur"), it.optBoolean("playing"), it.optLong("at")
+            )
+        }
+
+    suspend fun livePing(c: Context, st: LiveState?): LivePing {
+        val body = JSONObject().put("did", Framework.deviceId(c)).put("name", Framework.deviceName())
+        if (st != null) body.put("state", st.json())
+        val r = call(c, "POST", "/v1/live/ping", body, auth = true)
+        val d = r.optJSONArray("devices") ?: JSONArray()
+        val k = r.optJSONArray("cmds") ?: JSONArray()
+        return LivePing(
+            r.optLong("now"),
+            (0 until d.length()).map { i ->
+                val o = d.getJSONObject(i)
+                LiveDevice(o.optString("did"), o.optString("name"), liveState(o.optJSONObject("state")))
+            },
+            (0 until k.length()).map { i -> k.getJSONObject(i).let { it.optString("cmd") to it.optString("arg") } }
+        )
+    }
+
+    suspend fun liveCmd(c: Context, to: String, cmd: String, arg: String = "") {
+        call(c, "POST", "/v1/live/cmd", JSONObject().put("to", to).put("cmd", cmd).put("arg", arg), auth = true)
+    }
+
+    suspend fun roomCreate(c: Context, st: LiveState): String =
+        call(c, "POST", "/v1/live/room/create", JSONObject().put("state", st.json()), auth = true).optString("code")
+
+    suspend fun roomGet(c: Context, code: String): RoomInfo {
+        val r = call(c, "GET", "/v1/live/room?code=" + code.trim().uppercase(), null, auth = true)
+        return RoomInfo(r.optLong("now"), r.optBoolean("host"), liveState(r.optJSONObject("state")))
+    }
+
+    suspend fun roomSet(c: Context, code: String, st: LiveState) {
+        call(c, "POST", "/v1/live/room/set", JSONObject().put("code", code).put("state", st.json()), auth = true)
+    }
+
+    suspend fun roomClose(c: Context, code: String) {
+        call(c, "POST", "/v1/live/room/close", JSONObject().put("code", code), auth = true)
+    }
+
+    private fun trackJson(t: Track) = JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist)
+        .put("thumb", t.thumb ?: "").put("dur", t.durationSec)
+
+    private fun trackOf(o: JSONObject) = Track(
+        o.optString("id"), o.optString("title"), o.optString("artist"), o.optString("thumb").ifEmpty { null }, o.optLong("dur")
+    )
+
+    suspend fun sharedPlaylists(c: Context, q: String = ""): List<SharedPl> {
+        val qs = if (q.isNotBlank()) "?q=" + java.net.URLEncoder.encode(q.trim(), "UTF-8") else ""
+        val r = call(c, "GET", "/v1/community/playlists$qs", null, auth = signedIn)
+        val a = r.optJSONArray("items") ?: JSONArray()
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            SharedPl(o.optString("id"), o.optString("author"), o.optString("name"), o.optString("descr"), o.optInt("count"), o.optInt("saves"), o.optBoolean("mine"))
+        }
+    }
+
+    suspend fun sharedTracks(c: Context, id: String): List<Track> {
+        val r = call(c, "GET", "/v1/community/playlists/$id", null, auth = false)
+        val a = r.optJSONArray("tracks") ?: JSONArray()
+        return (0 until a.length()).map { trackOf(a.getJSONObject(it)) }
+    }
+
+    suspend fun publishPlaylist(c: Context, name: String, descr: String, author: String, tracks: List<Track>) {
+        call(
+            c, "POST", "/v1/id/community/playlists",
+            JSONObject().put("name", name).put("descr", descr).put("author", author).put("tracks", JSONArray(tracks.take(200).map { trackJson(it) })),
+            auth = true
+        )
+    }
+
+    suspend fun savedShared(c: Context, id: String) { runCatching { call(c, "POST", "/v1/id/community/playlists/$id/save", JSONObject(), auth = true) } }
+    suspend fun reportShared(c: Context, id: String) { call(c, "POST", "/v1/id/community/playlists/$id/report", JSONObject(), auth = true) }
+    suspend fun deleteShared(c: Context, id: String) { call(c, "DELETE", "/v1/id/community/playlists/$id", null, auth = true) }
 }

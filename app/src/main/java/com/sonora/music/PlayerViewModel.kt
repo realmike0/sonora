@@ -394,6 +394,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun search() {
         val q = query.trim()
         if (q.isEmpty()) return
+        if (playLink(q)) return
         searchJob?.cancel()
         store.markSearched()
         searchJob = viewModelScope.launch {
@@ -501,6 +502,173 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seekToFraction(fraction: Float) {
         if (durationMs > 0) seekToMs((fraction * durationMs).toLong())
+    }
+
+    // ───────── Sonora Connect, ascolto insieme e link ─────────
+
+    private val livePrefs get() = getApplication<Application>().getSharedPreferences("sonora", android.content.Context.MODE_PRIVATE)
+    var connectOn by mutableStateOf(livePrefs.getBoolean("connect_on", false))
+        private set
+    var liveOpen by mutableStateOf(false)
+    var communityOpen by mutableStateOf(false)
+    var liveDevices by mutableStateOf<List<SonoraId.LiveDevice>>(emptyList())
+        private set
+    var liveError by mutableStateOf<String?>(null)
+        private set
+    var roomCode by mutableStateOf<String?>(null)
+        private set
+    var roomHost by mutableStateOf(false)
+        private set
+    var roomMsg by mutableStateOf<String?>(null)
+        private set
+
+    fun setConnect(on: Boolean) {
+        connectOn = on
+        livePrefs.edit().putBoolean("connect_on", on).apply()
+        if (!on) liveDevices = emptyList()
+    }
+
+    private fun myLiveState(): SonoraId.LiveState? = nowPlaying?.let {
+        val c = controller
+        SonoraId.LiveState(
+            it.id, it.title, it.artist, it.artwork, c?.currentPosition ?: positionMs,
+            durationMs.takeIf { d -> d > 0 } ?: (it.durationSec * 1000), wantsPlay
+        )
+    }
+
+    init { startLive() }
+
+    private fun startLive() {
+        // Presenza e comandi: ogni 5 s mentre suona o con la schermata aperta, ogni 30 s altrimenti (solo se Connect è attivo).
+        viewModelScope.launch {
+            while (true) {
+                delay(if (liveOpen || wantsPlay) 5_000L else 30_000L)
+                if (!connectOn || !SonoraId.signedIn) continue
+                try {
+                    val r = SonoraId.livePing(getApplication(), myLiveState())
+                    liveDevices = r.devices
+                    liveError = null
+                    r.cmds.forEach { (cmd, arg) -> runRemote(cmd, arg) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    liveError = e.message
+                }
+            }
+        }
+        // Stanza di ascolto insieme: ogni 2,5 s.
+        viewModelScope.launch {
+            while (true) {
+                delay(2_500L)
+                val code = roomCode ?: continue
+                if (!SonoraId.signedIn) continue
+                try {
+                    if (roomHost) {
+                        myLiveState()?.let { SonoraId.roomSet(getApplication(), code, it) }
+                    } else {
+                        applyRoom(SonoraId.roomGet(getApplication(), code))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    roomMsg = e.message
+                    if (e.message?.contains("chius") == true || e.message?.contains("non trovata") == true) {
+                        roomCode = null; roomHost = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runRemote(cmd: String, arg: String) {
+        when (cmd) {
+            "toggle" -> togglePlay()
+            "play" -> controller?.play()
+            "pause" -> controller?.pause()
+            "next" -> next()
+            "prev" -> previous()
+            "seek" -> arg.toLongOrNull()?.let { seekToMs(it) }
+        }
+    }
+
+    /** Telecomando: manda un comando a un altro tuo dispositivo con Sonora Connect acceso. */
+    fun sendRemote(did: String, cmd: String, arg: String = "") {
+        viewModelScope.launch {
+            try {
+                SonoraId.liveCmd(getApplication(), did, cmd, arg)
+                liveError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                liveError = e.message
+            }
+        }
+    }
+
+    fun createRoom() {
+        viewModelScope.launch {
+            try {
+                val st = myLiveState() ?: throw java.io.IOException("Avvia prima un brano")
+                roomCode = SonoraId.roomCreate(getApplication(), st)
+                roomHost = true
+                roomMsg = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                roomMsg = e.message
+            }
+        }
+    }
+
+    fun joinRoom(code: String) {
+        viewModelScope.launch {
+            try {
+                val r = SonoraId.roomGet(getApplication(), code)
+                roomCode = code.trim().uppercase()
+                roomHost = r.host
+                roomMsg = null
+                applyRoom(r)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                roomMsg = e.message
+            }
+        }
+    }
+
+    fun leaveRoom() {
+        val code = roomCode ?: return
+        val host = roomHost
+        roomCode = null; roomHost = false; roomMsg = null
+        if (host) viewModelScope.launch { runCatching { SonoraId.roomClose(getApplication(), code) } }
+    }
+
+    /** Chi entra nella stanza segue l'host: stesso brano, stessa posizione, play e pausa insieme. */
+    private fun applyRoom(r: SonoraId.RoomInfo) {
+        if (r.host) return
+        val st = r.state ?: return
+        val c = controller ?: return
+        val target = (st.pos + if (st.playing) (r.now - st.at).coerceAtLeast(0L) else 0L).coerceAtLeast(0L)
+        if (nowPlaying?.id != st.id) {
+            queueFromSearch = false
+            c.setMediaItems(listOf(Track(st.id, st.title, st.artist, st.thumb, st.dur / 1000).toMediaItem()), 0, target)
+            c.prepare()
+            c.playWhenReady = st.playing
+            return
+        }
+        if (c.mediaItemCount > 0 && kotlin.math.abs(c.currentPosition - target) > 2500L) c.seekTo(target)
+        if (c.playWhenReady != st.playing) c.playWhenReady = st.playing
+    }
+
+    /** Apre un link di YouTube Music / YouTube (condiviso da un'altra app o incollato nella ricerca). */
+    fun playLink(text: String?): Boolean {
+        val id = MusicRepository.idFromLink(text) ?: return false
+        viewModelScope.launch {
+            val t = MusicRepository.trackFromId(id)
+            if (t != null) play(listOf(t), 0)
+            else android.widget.Toast.makeText(getApplication(), com.sonora.music.ui.tr("Link non valido o brano non disponibile"), android.widget.Toast.LENGTH_LONG).show()
+        }
+        return true
     }
 
     fun seekToMs(ms: Long) {

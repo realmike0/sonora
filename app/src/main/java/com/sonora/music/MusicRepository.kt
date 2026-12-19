@@ -159,6 +159,28 @@ object MusicRepository {
         videoCache.remove(videoId)
     }
 
+    /** Estrae l'id di un brano da un link di YouTube Music, YouTube o youtu.be (anche dentro un testo condiviso). */
+    fun idFromLink(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        return Regex("(?:youtube\\.com/(?:watch\\?[^\\s]*?v=|shorts/|embed/)|youtu\\.be/)([\\w-]{11})").find(text)?.groupValues?.get(1)
+    }
+
+    /** Carica titolo, artista e copertina di un brano dal suo id (per i link condivisi). */
+    suspend fun trackFromId(id: String): Track? = withContext(Dispatchers.IO) {
+        try {
+            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
+            Track(
+                id = id,
+                title = info.name,
+                artist = (info.uploaderName ?: "").removeSuffix(" - Topic"),
+                thumb = info.thumbnails.maxByOrNull { it.height }?.url ?: info.thumbnails.lastOrNull()?.url,
+                durationSec = info.duration
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     internal fun StreamInfoItem.toTrack(): Track? {
         val id = Uri.parse(url).getQueryParameter("v") ?: return null
         return Track(

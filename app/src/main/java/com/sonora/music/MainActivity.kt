@@ -39,6 +39,11 @@ class MainActivity : ComponentActivity() {
     // Se l'app viene riaperta da fuori (notifica, controlli multimediali) il player a tendina resta chiuso.
     /** Scorciatoia del widget: apre direttamente la pagina dell'artista scelto. */
     private fun handleIntent(intent: Intent?) {
+        // Link di YouTube Music / YouTube aperti o condivisi verso Sonora.
+        if (intent != null) when (intent.action) {
+            Intent.ACTION_VIEW -> if (vm.playLink(intent.dataString)) intent.action = null
+            Intent.ACTION_SEND -> if (vm.playLink(intent.getStringExtra(Intent.EXTRA_TEXT))) intent.action = null
+        }
         intent?.getStringExtra(EXTRA_ARTIST)?.takeIf { it.isNotBlank() }?.let { vm.artistOpen = it }
         if (intent?.getBooleanExtra(EXTRA_WRAPPED, false) == true) vm.wrappedOpen = true
         if (intent?.getBooleanExtra(EXTRA_INBOX, false) == true) { vm.settingsStart = "inbox"; vm.settingsOpen = true; intent.removeExtra(EXTRA_INBOX) }

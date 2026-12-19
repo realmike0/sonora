@@ -2,6 +2,7 @@
 
 package com.sonora.music.ui
 
+import androidx.compose.material.icons.rounded.Public
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -145,6 +146,18 @@ private fun LibraryHome(vm: PlayerViewModel, bottomPad: androidx.compose.ui.unit
             )
                 LibraryMenu(menu, { menu = false }, vm, store.liked.toList(), true)
             }
+        }
+
+        item {
+            PlaylistCard(
+                title = "Playlist della community",
+                subtitle = "Ascolta e pubblica playlist",
+                cover = null,
+                heart = false,
+                icon = androidx.compose.material.icons.Icons.Rounded.Public,
+                onClick = { vm.communityOpen = true },
+                onLongClick = {}
+            )
         }
 
         item {
