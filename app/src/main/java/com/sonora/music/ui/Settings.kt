@@ -237,6 +237,7 @@ private fun SettingsHeader(name: String, hasFramework: Boolean) {
         }
         val avatar = SonoraId.avatarFile(context)
         val avVersion = SonoraId.avatarVersion
+        val hasAvatar = avatar.exists() || hasFramework
         Box(
             Modifier.size(150.dp).clip(shape).background(MaterialTheme.colorScheme.primaryContainer)
                 .clickable {
@@ -258,12 +259,13 @@ private fun SettingsHeader(name: String, hasFramework: Boolean) {
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                Text(
+                    name.take(1).uppercase(),
+                    style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
             }
-            Text(
-                name.take(1).uppercase(),
-                style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
         }
     }
     Text(
@@ -439,17 +441,23 @@ private fun ColorWheel(hue: Float, onHue: (Float) -> Unit) {
 
 @Composable
 private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val glass = AppStyle.glass
+    val shape = RoundedCornerShape(AppStyle.card)
     Surface(
-        shape = RoundedCornerShape(AppStyle.card),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = AppStyle.cardAlpha),
-        border = if (AppStyle.id == StyleId.GLASS) androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f)) else null,
+        shape = shape,
+        color = if (glass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = AppStyle.glassAlpha)
+                else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = AppStyle.cardAlpha),
+        tonalElevation = if (glass) 0.dp else 1.dp,
+        shadowElevation = if (glass) 0.dp else 0.dp,
+        border = if (glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 title,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
             )
             content()
         }
@@ -551,14 +559,53 @@ private fun UpdateSection(vm: PlayerViewModel, version: String) {
 private fun StyleSection() {
     val context = LocalContext.current
     val suggested = remember { AppStyle.suggested() }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(tr("Scegli l'aspetto dell'app. La stella indica quello consigliato per il tuo telefono."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StyleId.values().forEach { st ->
-            FilterChip(
-                selected = AppStyle.id == st,
+            val selected = AppStyle.id == st
+            Surface(
                 onClick = { AppStyle.set(context, st) },
-                label = { Text(st.label + if (st == suggested) " ★" else "") }
-            )
+                shape = RoundedCornerShape(18.dp),
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = if (selected) androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(selected = selected, onClick = { AppStyle.set(context, st) })
+                    Spacer(Modifier.width(6.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(st.label + if (st == suggested) "  ★" else "", style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                        Text(tr(st.description), style = MaterialTheme.typography.bodySmall, color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
+    }
+
+    androidx.compose.animation.AnimatedVisibility(visible = AppStyle.id == StyleId.GLASS, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(), exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Spacer(Modifier.height(4.dp))
+            Text(tr("Personalizza Liquid Glass"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            GlassSlider(tr("Trasparenza"), AppStyle.glassAlpha, 0.08f..0.60f) { AppStyle.setGlassAlpha(context, it) }
+            GlassSlider(tr("Intensità sfocatura"), AppStyle.glassBlur, 0f..40f) { AppStyle.setGlassBlur(context, it) }
+            GlassSlider(tr("Bordo vetro"), AppStyle.glassBorder, 0f..0.45f) { AppStyle.setGlassBorder(context, it) }
+            Text(tr("Modifica in tempo reale l'effetto vetro (trasparenza, sfocatura e bordo)."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    if (AppStyle.id == StyleId.MIUIX) {
+        Text(tr("Nota: lo stile MIUI usa un look pulito e neutro con accento blu, ispirato a HyperOS."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun GlassSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, on: (Float) -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(String.format(java.util.Locale.getDefault(), "%.2f", value), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Slider(value = value, onValueChange = on, valueRange = range)
     }
 }
 

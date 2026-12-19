@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,72 +17,128 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Stili grafici dell'app. Il predefinito è Material 3 Expressive (forme morbide e molle). */
-enum class StyleId(val key: String, val label: String) {
-    EXPRESSIVE("expressive", "Material 3 Expressive"),
-    YOU("you", "Material You"),
-    GLASS("glass", "Liquid Glass"),
-    MIUIX("miuix", "Miuix")
+/** Forma "biscotto" morbida usata per avatar/anteprime. */
+val CookieShape: androidx.compose.ui.graphics.Shape = object : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density
+    ): androidx.compose.ui.graphics.Outline {
+        val path = androidx.compose.ui.graphics.Path()
+        val cx = size.width / 2f; val cy = size.height / 2f
+        val r = minOf(cx, cy) * 0.96f
+        val amp = 0.07f
+        val lobes = 9
+        for (i in 0..180) {
+            val a = (i / 180f) * 2f * Math.PI.toFloat()
+            val rr = r * (1f + amp * kotlin.math.cos(lobes * a))
+            val x = cx + rr * kotlin.math.cos(a); val y = cy + rr * kotlin.math.sin(a)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return androidx.compose.ui.graphics.Outline.Generic(path)
+    }
+}
+
+
+/** Stili grafici dell'app. */
+enum class StyleId(val key: String, val label: String, val description: String) {
+    EXPRESSIVE("expressive", "Material 3 Expressive", "Forme morbide, animazioni elastiche e colori vivaci"),
+    YOU("you", "Material You", "I veri colori dinamici del tuo telefono, in stile Android"),
+    GLASS("glass", "Liquid Glass", "Trasparenze, vetro e profondità, regolabili"),
+    MIUIX("miuix", "MIUI", "Stile pulito e ordinato ispirato a Xiaomi/HyperOS")
 }
 
 object AppStyle {
     var id by mutableStateOf(StyleId.EXPRESSIVE)
         private set
 
+    // Personalizzazione Liquid Glass (salvata)
+    var glassAlpha by mutableFloatStateOf(0.26f)   // trasparenza delle superfici
+        private set
+    var glassBlur by mutableFloatStateOf(24f)       // intensità sfocatura (dp)
+        private set
+    var glassBorder by mutableFloatStateOf(0.18f)   // evidenza bordo
+        private set
+
+    private fun p(c: Context) = c.getSharedPreferences("sonora", Context.MODE_PRIVATE)
+
     fun load(c: Context) {
-        val k = c.getSharedPreferences("sonora", Context.MODE_PRIVATE).getString("style", null)
+        val prefs = p(c)
+        val k = prefs.getString("style", null)
         id = StyleId.values().firstOrNull { it.key == k } ?: StyleId.EXPRESSIVE
+        glassAlpha = prefs.getFloat("glass_alpha", 0.26f).coerceIn(0.08f, 0.60f)
+        glassBlur = prefs.getFloat("glass_blur", 24f).coerceIn(0f, 40f)
+        glassBorder = prefs.getFloat("glass_border", 0.18f).coerceIn(0f, 0.45f)
     }
 
     fun set(c: Context, value: StyleId) {
         id = value
-        c.getSharedPreferences("sonora", Context.MODE_PRIVATE).edit().putString("style", value.key).apply()
+        p(c).edit().putString("style", value.key).apply()
     }
 
-    /** Lo stile più adatto al telefono: Miuix per Xiaomi/Redmi/POCO, Material You per Samsung, Expressive per gli altri. */
+    fun setGlassAlpha(c: Context, v: Float) { glassAlpha = v.coerceIn(0.08f, 0.60f); p(c).edit().putFloat("glass_alpha", glassAlpha).apply() }
+    fun setGlassBlur(c: Context, v: Float) { glassBlur = v.coerceIn(0f, 40f); p(c).edit().putFloat("glass_blur", glassBlur).apply() }
+    fun setGlassBorder(c: Context, v: Float) { glassBorder = v.coerceIn(0f, 0.45f); p(c).edit().putFloat("glass_border", glassBorder).apply() }
+
+    /** Lo stile più adatto al telefono: MIUI per Xiaomi/Redmi/POCO, Material You per gli altri Android moderni. */
     fun suggested(): StyleId {
         val b = (Build.MANUFACTURER + " " + Build.BRAND).lowercase()
         return when {
             listOf("xiaomi", "redmi", "poco").any { it in b } -> StyleId.MIUIX
-            "samsung" in b -> StyleId.YOU
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> StyleId.YOU
             else -> StyleId.EXPRESSIVE
         }
     }
 
     val bouncy: Boolean get() = id == StyleId.EXPRESSIVE
+    val glass: Boolean get() = id == StyleId.GLASS
+    val miui: Boolean get() = id == StyleId.MIUIX
 
     /** Raggio degli angoli delle schede. */
     val card: Dp
         get() = when (id) {
             StyleId.EXPRESSIVE -> 28.dp
-            StyleId.YOU -> 20.dp
-            StyleId.GLASS -> 32.dp
-            StyleId.MIUIX -> 16.dp
+            StyleId.YOU -> 24.dp
+            StyleId.GLASS -> 28.dp
+            StyleId.MIUIX -> 18.dp
         }
 
     /** Trasparenza delle schede. */
     val cardAlpha: Float
         get() = when (id) {
-            StyleId.EXPRESSIVE -> 0.4f
-            StyleId.YOU -> 0.6f
-            StyleId.GLASS -> 0.22f
+            StyleId.EXPRESSIVE -> 0.48f
+            StyleId.YOU -> 0.72f
+            StyleId.GLASS -> glassAlpha
             StyleId.MIUIX -> 1f
+        }
+
+    /** Elevazione/ombra percepita. */
+    val elevation: Dp
+        get() = when (id) {
+            StyleId.EXPRESSIVE -> 0.dp
+            StyleId.YOU -> 0.dp
+            StyleId.GLASS -> 0.dp
+            StyleId.MIUIX -> 0.dp
         }
 
     val shapes: Shapes
         get() = when (id) {
             StyleId.EXPRESSIVE -> Shapes(
-                extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(16.dp),
-                medium = RoundedCornerShape(22.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(36.dp)
+                extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(18.dp),
+                medium = RoundedCornerShape(24.dp), large = RoundedCornerShape(30.dp), extraLarge = RoundedCornerShape(38.dp)
             )
-            StyleId.YOU -> Shapes()
+            StyleId.YOU -> Shapes(
+                extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(14.dp),
+                medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(36.dp)
+            )
             StyleId.GLASS -> Shapes(
                 extraSmall = RoundedCornerShape(14.dp), small = RoundedCornerShape(20.dp),
                 medium = RoundedCornerShape(26.dp), large = RoundedCornerShape(32.dp), extraLarge = RoundedCornerShape(40.dp)
             )
             StyleId.MIUIX -> Shapes(
-                extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)
+                extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(14.dp),
+                medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp)
             )
         }
 }
@@ -143,35 +200,56 @@ fun seedScheme(hue: Float, dark: Boolean): ColorScheme {
     )
 }
 
-/** Colori dello stile scelto: Miuix ha una tavolozza neutra con accento blu; gli altri seguono i colori del telefono. */
+/** Colori dello stile scelto. */
 fun styleScheme(context: Context, dark: Boolean): ColorScheme {
-    if (AppStyle.id == StyleId.MIUIX) {
-        val blue = Color(0xFF3482FF)
-        return if (dark) darkColorScheme(
-            primary = blue, onPrimary = Color.White,
-            primaryContainer = Color(0xFF1E3A66), onPrimaryContainer = Color(0xFFD7E6FF),
-            secondary = Color(0xFF9DB7E0), secondaryContainer = Color(0xFF2C2C2E), onSecondaryContainer = Color.White,
-            tertiaryContainer = Color(0xFF2C2C2E), onTertiaryContainer = Color.White,
-            background = Color.Black, onBackground = Color.White,
-            surface = Color(0xFF1C1C1E), onSurface = Color.White,
-            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color(0xFF9B9B9B),
-            surfaceContainer = Color(0xFF1C1C1E), surfaceContainerHigh = Color(0xFF2C2C2E), surfaceContainerHighest = Color(0xFF3A3A3C),
-            outline = Color(0xFF5A5A5E)
-        ) else lightColorScheme(
-            primary = blue, onPrimary = Color.White,
-            primaryContainer = Color(0xFFD7E6FF), onPrimaryContainer = Color(0xFF0B2A57),
-            secondary = Color(0xFF5B7399), secondaryContainer = Color(0xFFFFFFFF), onSecondaryContainer = Color.Black,
-            tertiaryContainer = Color(0xFFFFFFFF), onTertiaryContainer = Color.Black,
-            background = Color(0xFFF7F7F7), onBackground = Color.Black,
-            surface = Color.White, onSurface = Color.Black,
-            surfaceVariant = Color(0xFFEDEDED), onSurfaceVariant = Color(0xFF6B6B6B),
-            surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFEDEDED),
-            outline = Color(0xFFC7C7CC)
-        )
+    return when (AppStyle.id) {
+        StyleId.MIUIX -> miuiScheme(dark)
+        StyleId.YOU -> {
+            // "Vero" Material You: usa i colori dinamici del dispositivo quando disponibili.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else seedScheme(AppTheme.hue, dark)
+        }
+        StyleId.EXPRESSIVE, StyleId.GLASS -> {
+            when {
+                AppTheme.dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                else -> seedScheme(AppTheme.hue, dark)
+            }
+        }
     }
-    return when {
-        AppTheme.dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        else -> seedScheme(AppTheme.hue, dark)
-    }
+}
+
+/** Tavolozza MIUI/HyperOS: neutra, pulita, accento blu. */
+private fun miuiScheme(dark: Boolean): ColorScheme {
+    val blue = Color(0xFF3482FF)
+    return if (dark) darkColorScheme(
+        primary = blue, onPrimary = Color.White,
+        primaryContainer = Color(0xFF15325F), onPrimaryContainer = Color(0xFFD7E6FF),
+        secondary = Color(0xFF8EAAD4), onSecondary = Color(0xFF10223F),
+        secondaryContainer = Color(0xFF242629), onSecondaryContainer = Color(0xFFF1F1F1),
+        tertiary = blue, onTertiary = Color.White,
+        tertiaryContainer = Color(0xFF2A2A2C), onTertiaryContainer = Color(0xFFF1F1F1),
+        background = Color(0xFF000000), onBackground = Color(0xFFF5F5F5),
+        surface = Color(0xFF161618), onSurface = Color(0xFFF5F5F5),
+        surfaceVariant = Color(0xFF242628), onSurfaceVariant = Color(0xFF9A9AA0),
+        surfaceContainerLowest = Color(0xFF0D0D0E), surfaceContainerLow = Color(0xFF141416),
+        surfaceContainer = Color(0xFF1C1C1E), surfaceContainerHigh = Color(0xFF262628),
+        surfaceContainerHighest = Color(0xFF323234),
+        outline = Color(0xFF5A5A5E), outlineVariant = Color(0xFF3A3A3C)
+    ) else lightColorScheme(
+        primary = blue, onPrimary = Color.White,
+        primaryContainer = Color(0xFFD7E6FF), onPrimaryContainer = Color(0xFF0B2A57),
+        secondary = Color(0xFF5B7399), onSecondary = Color.White,
+        secondaryContainer = Color(0xFFF0F0F0), onSecondaryContainer = Color(0xFF1A1A1A),
+        tertiary = blue, onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFF2F2F2), onTertiaryContainer = Color(0xFF1A1A1A),
+        background = Color(0xFFF6F6F7), onBackground = Color(0xFF1A1A1A),
+        surface = Color(0xFFFFFFFF), onSurface = Color(0xFF1A1A1A),
+        surfaceVariant = Color(0xFFF0F0F2), onSurfaceVariant = Color(0xFF6B6B6F),
+        surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFAFAFA),
+        surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFF5F5F5),
+        surfaceContainerHighest = Color(0xFFEDEDEF),
+        outline = Color(0xFFC8C8CC), outlineVariant = Color(0xFFE2E2E5)
+    )
 }

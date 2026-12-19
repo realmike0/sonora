@@ -204,6 +204,7 @@ fun SonoraScreen(vm: PlayerViewModel) {
     // Altezza di mini player + barra fluttuante: serve alle liste per non finirci sotto.
     var overlayPx by remember { mutableIntStateOf(0) }
     val bottomPad = with(LocalDensity.current) { overlayPx.toDp() }
+    val glass = AppStyle.glass
 
     // Tablet in orizzontale: a destra il pannello del brano, a sinistra l'app.
     val wide = isTabletDevice() && isLandscape()
@@ -250,9 +251,9 @@ fun SonoraScreen(vm: PlayerViewModel) {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { overlayPx = it.height }
-                .background(Brush.verticalGradient(listOf(Color.Transparent, bg.copy(alpha = 0.92f))))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, bg.copy(alpha = if (glass) 0.72f else 0.92f))))
                 .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 12.dp)
+                .padding(top = 12.dp, bottom = if (glass) 10.dp else 12.dp)
         ) {
             AnimatedVisibility(
                 visible = vm.nowPlaying != null && !wide,
@@ -478,11 +479,15 @@ private fun SearchField(vm: PlayerViewModel) {
 @Composable
 private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
     val np = vm.nowPlaying ?: return
+    val shape = RoundedCornerShape(if (AppStyle.glass) 28.dp else 32.dp)
     Surface(
         onClick = onOpen,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(32.dp),
-        shadowElevation = 6.dp,
+        color = if (AppStyle.glass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha + 0.28f).coerceIn(0.35f, 0.86f))
+                else MaterialTheme.colorScheme.secondaryContainer,
+        shape = shape,
+        tonalElevation = if (AppStyle.glass) 0.dp else 2.dp,
+        shadowElevation = if (AppStyle.glass) 0.dp else 8.dp,
+        border = if (AppStyle.glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)) else null,
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)

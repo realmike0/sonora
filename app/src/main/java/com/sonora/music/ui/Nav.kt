@@ -59,13 +59,15 @@ fun FloatingNavBar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = 
         StyleId.MIUIX -> { FlatNavBar(selected, onSelect, indicator = false, modifier = modifier); return }
         else -> Unit
     }
-    val glass = AppStyle.id == StyleId.GLASS
+    val glass = AppStyle.glass
+    val shape = RoundedCornerShape(if (glass) 32.dp else 36.dp)
     Surface(
-        shape = RoundedCornerShape(36.dp),
-        color = if (glass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = shape,
+        color = if (glass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha + 0.22f).coerceIn(0.25f, 0.78f))
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = if (glass) 0.dp else 3.dp,
         shadowElevation = if (glass) 0.dp else 10.dp,
-        border = if (glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
+        border = if (glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)) else null,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp)

@@ -358,9 +358,11 @@ fun TrackRow(
         Artwork(track.thumb, Modifier.size(56.dp), RoundedCornerShape(16.dp), px = 192)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
+            val titleColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
             Text(
                 track.title,
                 style = MaterialTheme.typography.titleMedium,
+                color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -472,3 +474,9 @@ private fun PlaylistChoice(title: String, subtitle: String?, onClick: () -> Unit
 /** Sfocatura che si spegne sui dispositivi poco potenti (sfondo semplice al suo posto). */
 fun androidx.compose.ui.Modifier.softBlur(radius: androidx.compose.ui.unit.Dp): androidx.compose.ui.Modifier =
     if (com.sonora.music.Perf.lite.value) this else this.blur(radius)
+
+/** Sfocatura usata dallo stile Liquid Glass: rispetta l'intensità scelta in impostazioni. */
+fun androidx.compose.ui.Modifier.glassBlur(default: androidx.compose.ui.unit.Dp = 24.dp): androidx.compose.ui.Modifier {
+    val r = if (AppStyle.glass) AppStyle.glassBlur.dp else default
+    return if (com.sonora.music.Perf.lite.value || r.value <= 0f) this else this.blur(r)
+}

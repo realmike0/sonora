@@ -77,7 +77,7 @@ fun AuroraBackground(modifier: Modifier = Modifier) {
     )
 
     Box(modifier.fillMaxSize().background(lerp(scheme.primary, Color.Black, 0.72f))) {
-        Canvas(Modifier.fillMaxSize().softBlur(48.dp)) {
+        Canvas(Modifier.fillMaxSize().glassBlur(48.dp)) {
             val w = size.width
             val h = size.height
 
@@ -105,6 +105,10 @@ fun AuroraBackground(modifier: Modifier = Modifier) {
                     )
                 )
         )
+        // Leggero effetto "vetro" in più quando lo stile Liquid Glass è attivo.
+        if (AppStyle.glass) {
+            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.04f)))
+        }
     }
 }
 

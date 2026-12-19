@@ -38,14 +38,14 @@ jobs:
             SonoraFramework.apk
             SonoraAdmin.apk
 
-      # Pubblica (o aggiorna) la release: l'app la controlla da sola per gli aggiornamenti.
-      - uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main'
-        with:
-          tag_name: v${{ steps.ver.outputs.v }}
-          name: Sonora ${{ steps.ver.outputs.v }}
-          prerelease: true
-          body_path: RELEASE_NOTES.md
-          files: |
-            Sonora-v${{ steps.ver.outputs.v }}.apk
-            SonoraFramework.apk
+      # Release disabilitata: lascia solo l'artifact su Actions (niente release GitHub).
+      # - uses: softprops/action-gh-release@v2
+      #   if: github.ref == 'refs/heads/main'
+      #   with:
+      #     tag_name: v${{ steps.ver.outputs.v }}
+      #     name: Sonora ${{ steps.ver.outputs.v }}
+      #     prerelease: true
+      #     body_path: RELEASE_NOTES.md
+      #     files: |
+      #       Sonora-v${{ steps.ver.outputs.v }}.apk
+      #       SonoraFramework.apk

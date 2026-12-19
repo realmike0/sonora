@@ -166,29 +166,7 @@ private fun BackRow(onBack: () -> Unit) {
 }
 
 /** Forma "biscotto" Material 3: cerchio con bordo ondulato. */
-internal val CookieShape = object : androidx.compose.ui.graphics.Shape {
-    override fun createOutline(
-        size: androidx.compose.ui.geometry.Size,
-        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-        density: androidx.compose.ui.unit.Density
-    ): androidx.compose.ui.graphics.Outline {
-        val path = androidx.compose.ui.graphics.Path()
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val r = minOf(cx, cy) / 1.06f
-        val n = 9
-        val steps = 180
-        for (i in 0..steps) {
-            val t = (i.toFloat() / steps) * 2f * Math.PI.toFloat()
-            val rr = r * (1f + 0.06f * kotlin.math.cos(n * t))
-            val x = cx + rr * kotlin.math.cos(t)
-            val y = cy + rr * kotlin.math.sin(t)
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        path.close()
-        return androidx.compose.ui.graphics.Outline.Generic(path)
-    }
-}
+// CookieShape condivisa: definita in Style.kt
 
 @Composable
 internal fun RoundBtn(onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 48.dp, content: @Composable () -> Unit) {
