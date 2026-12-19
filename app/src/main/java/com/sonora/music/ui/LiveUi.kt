@@ -142,7 +142,8 @@ fun LiveSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    if (vm.roomHost) tr("Sei tu a comandare: gli altri seguono quello che ascolti.") else tr("Stai seguendo chi ha creato la stanza."),
+                    (if (vm.roomHost) tr("Sei tu a comandare: gli altri seguono quello che ascolti.") else tr("Stai seguendo l'host: i comandi li ha lui.")) +
+                        if (vm.roomCount > 0) "  •  " + vm.roomCount else "",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedTextButtonLike(if (vm.roomHost) tr("Chiudi la stanza") else tr("Esci dalla stanza")) { vm.leaveRoom() }

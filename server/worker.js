@@ -721,6 +721,8 @@ async function liveRoutes(req, env, path, url) {
     if (await tooMany(env, "room:" + uid, 10)) return err("Troppe stanze create, riprova più tardi", 429);
     const b = await req.json();
     const st = cleanState(b.state);
+    const hostDid = clean(b.did, 40);
+    if (!/^[\w-]{6,40}$/.test(hostDid)) return err("Dispositivo non valido");
     const now = Date.now();
     await env.DB.prepare("DELETE FROM sid_room WHERE updated<?").bind(now - 6 * 3600000).run();
     const abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -733,7 +735,7 @@ async function liveRoutes(req, env, path, url) {
     }
     if (!code) return err("Riprova", 503);
     await env.DB.prepare("INSERT INTO sid_room(code,host,state,updated,created) VALUES(?,?,?,?,?)")
-      .bind(code, uid, JSON.stringify({ ...(st || {}), at: now }), now, now).run();
+      .bind(code, uid + ":" + hostDid, JSON.stringify({ ...(st || {}), at: now }), now, now).run();
     return J({ code });
   }
   if (req.method === "GET" && path === "/v1/live/room") {
@@ -760,16 +762,145 @@ async function liveRoutes(req, env, path, url) {
   }
   return err("Non trovato", 404);
 }
+
+// ───────── Assistenza (chatbot AI + ticket gestiti dai moderatori), chat dello staff, foto profilo ─────────
+const SUPPORT_SYSTEM = "Sei l'assistente di Sonora, un'app Android gratuita per ascoltare musica da YouTube Music con testi sincronizzati. Rispondi SOLO con JSON {\"reply\":\"...\",\"human\":false}. Risposte brevi (massimo 4 frasi), cortesi, nella lingua dell'utente. Cosa sai: Sonora ID è l'account per sincronizzare preferiti e playlist su più telefoni (si gestisce con l'app Sonora Framework, da Impostazioni); i commenti sono controllati dall'AI e dai moderatori; ban, sospensioni e reclami arrivano nella Posta in arrivo in Impostazioni; Sonora Connect comanda gli altri tuoi telefoni; Ascolta insieme usa una stanza con codice; si installa da F-Droid, Obtainium o dalle Releases di GitHub; se un brano non parte aggiorna l'app, controlla la rete e svuota la cache dalle impostazioni; i download si fanno dal menu del brano. Non inventare funzioni che non conosci. Imposta human:true se l'utente chiede una persona, vuole contestare un ban o una sospensione, chiede di essere sbloccato, segnala un problema che non sai risolvere o è arrabbiato; in quel caso invitalo a premere «Parla con un moderatore».";
+async function supportRoutes(req, env, path) {
+  const uid = await sidFrom(req, env);
+  if (!uid) return err("Accedi con Sonora ID", 401);
+
+  // ── Chatbot
+  if (req.method === "POST" && path === "/v1/id/support/bot") {
+    if (!env.AI) return J({ reply: "L'assistente AI non è disponibile ora. Premi «Parla con un moderatore».", human: true });
+    if (await tooMany(env, "bot:" + uid, 40)) return err("Troppi messaggi, riprova più tardi", 429);
+    if (await tooMany(env, "ai:all", 600)) return err("L'AI è molto richiesta, riprova più tardi", 429);
+    const b = await req.json();
+    const text = clean(b.text, 500);
+    if (text.length < 1) return err("Scrivi un messaggio");
+    const hist = (Array.isArray(b.hist) ? b.hist : []).slice(-6).map((h) => (h && h.r === "u" ? "Utente: " : "Assistente: ") + clean(h && h.t, 400)).join("\n");
+    try {
+      const o = await askAi(env, SUPPORT_SYSTEM, (hist ? "Conversazione finora:\n" + hist + "\n" : "") + "Nuovo messaggio dell'utente: " + JSON.stringify(text), 300);
+      return J({ reply: clean(o.reply, 800) || "Non ho capito, puoi riformulare?", human: !!o.human });
+    } catch (e) {
+      return J({ reply: "Non riesco a rispondere ora. Premi «Parla con un moderatore».", human: true });
+    }
+  }
+
+  // ── Foto profilo (JPEG piccolo, sincronizzato con il Sonora ID)
+  if (path === "/v1/id/avatar") {
+    if (req.method === "GET") {
+      const r = await env.DB.prepare("SELECT data,updated FROM sid_avatar WHERE user_id=?").bind(uid).first();
+      return J(r ? { data: r.data, updated: r.updated } : { data: "", updated: 0 });
+    }
+    if (req.method === "PUT") {
+      if (await tooMany(env, "av:" + uid, 10)) return err("Troppi cambi di foto, riprova più tardi", 429);
+      const b = await req.json();
+      const data = String(b.data || "");
+      if (data.length > 60000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return err("Immagine non valida");
+      let bytes;
+      try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)); } catch (e) { return err("Immagine non valida"); }
+      if (bytes.length < 200 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return err("Serve un'immagine JPEG");
+      await env.DB.prepare("INSERT INTO sid_avatar(user_id,data,updated) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data,updated=excluded.updated").bind(uid, data, Date.now()).run();
+      return J({ ok: true });
+    }
+    if (req.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM sid_avatar WHERE user_id=?").bind(uid).run();
+      return J({ ok: true });
+    }
+  }
+
+  // ── Da qui in poi: solo moderatori e admin
+  const me = await roleOf(env, uid);
+  if (me.role === "user") return err("Non sei un moderatore", 403);
+
+  // Ticket gestiti dai moderatori (oltre che dall'admin dalla sua app)
+  if (req.method === "GET" && path === "/v1/id/support/tickets") {
+    const rows = await env.DB.prepare(
+      "SELECT t.id,t.subject,t.status,t.updated,t.unread_admin,(SELECT text FROM sid_tmsg m WHERE m.ticket_id=t.id ORDER BY ts DESC LIMIT 1) AS last FROM sid_ticket t WHERE t.status='open' ORDER BY t.updated DESC LIMIT 60"
+    ).all();
+    return J({ items: rows.results.map((r) => ({ id: r.id, subject: r.subject, status: r.status, updated: r.updated, unread: !!r.unread_admin, last: r.last || "" })) });
+  }
+  const tk = path.match(/^\/v1\/id\/support\/tickets\/([a-f0-9]{16})(\/msg|\/close)?$/);
+  if (tk) {
+    const t = await env.DB.prepare("SELECT id,user_id,subject,status FROM sid_ticket WHERE id=?").bind(tk[1]).first();
+    if (!t) return err("Ticket non trovato", 404);
+    if (req.method === "GET" && !tk[2]) {
+      const rows = await env.DB.prepare("SELECT side,text,ts FROM sid_tmsg WHERE ticket_id=? ORDER BY ts ASC LIMIT 300").bind(t.id).all();
+      await env.DB.prepare("UPDATE sid_ticket SET unread_admin=0 WHERE id=?").bind(t.id).run();
+      return J({ id: t.id, subject: t.subject, status: t.status, messages: rows.results });
+    }
+    if (req.method === "POST" && tk[2] === "/msg") {
+      if (t.status !== "open") return err("Ticket chiuso");
+      const b = await req.json();
+      const text = clean(b.text, 1000);
+      if (text.length < 1) return err("Scrivi un messaggio");
+      const now = Date.now();
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO sid_tmsg(id,ticket_id,side,text,ts) VALUES(?,?,?,?,?)").bind(rnd(8), t.id, me.role === "admin" ? "admin" : "mod", text, now),
+        env.DB.prepare("UPDATE sid_ticket SET updated=?, unread_admin=0 WHERE id=?").bind(now, t.id),
+      ]);
+      await notify(env, t.user_id, "ticket", "Nuova risposta al ticket «" + t.subject + "»");
+      return J({ ok: true });
+    }
+    if (req.method === "POST" && tk[2] === "/close") {
+      await env.DB.prepare("UPDATE sid_ticket SET status='closed', updated=? WHERE id=?").bind(Date.now(), t.id).run();
+      await notify(env, t.user_id, "info", "Il ticket «" + t.subject + "» è stato chiuso.");
+      return J({ ok: true });
+    }
+  }
+
+  // ── Chat dello staff: gruppo di tutti i moderatori e chat diretta di ognuno con l'admin
+  const cfg = await env.DB.prepare("SELECT v FROM sid_cfg WHERE k='staff_chat'").first();
+  const enabled = !cfg || cfg.v !== "0";
+  if (req.method === "GET" && path === "/v1/id/staff/state") {
+    let dms = [];
+    if (me.role === "admin") {
+      const rows = await env.DB.prepare("SELECT m.user_id, (SELECT name FROM sid_staff s WHERE s.user_id=m.user_id AND s.name<>'' ORDER BY ts DESC LIMIT 1) AS name, (SELECT MAX(ts) FROM sid_staff s WHERE s.thread='dm:'||m.user_id) AS last FROM sid_mod m LIMIT 80").all();
+      dms = rows.results.map((r) => ({ uid: r.user_id, name: r.name || "Moderatore " + r.user_id.slice(-4), last: r.last || 0 }));
+    }
+    return J({ enabled, role: me.role, me: uid, dms });
+  }
+  if (req.method === "POST" && path === "/v1/id/staff/toggle") {
+    if (me.role !== "admin") return err("Solo l'admin", 403);
+    const b = await req.json();
+    await env.DB.prepare("INSERT INTO sid_cfg(k,v) VALUES('staff_chat',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(b.on ? "1" : "0").run();
+    return J({ ok: true, enabled: !!b.on });
+  }
+  if (req.method === "GET" && path === "/v1/id/staff/msgs") {
+    const url2 = new URL(req.url);
+    const th = clean(url2.searchParams.get("t"), 60);
+    if (!/^(all|dm:[\w-]{6,80})$/.test(th)) return err("Conversazione non valida");
+    if (th !== "all" && me.role !== "admin" && th !== "dm:" + uid) return err("Non autorizzato", 403);
+    const since = Math.max(0, +url2.searchParams.get("since") || 0);
+    const rows = await env.DB.prepare("SELECT id,user_id,name,role,kind,text,ts FROM sid_staff WHERE thread=? AND ts>? ORDER BY ts ASC LIMIT 200").bind(th, since).all();
+    return J({ enabled, items: rows.results.map((r) => ({ id: r.id, name: r.name, role: r.role, kind: r.kind, text: r.text, ts: r.ts, mine: r.user_id === uid })) });
+  }
+  if (req.method === "POST" && path === "/v1/id/staff/msg") {
+    const b = await req.json();
+    const th = clean(b.t, 60);
+    if (!/^(all|dm:[\w-]{6,80})$/.test(th)) return err("Conversazione non valida");
+    if (th !== "all" && me.role !== "admin" && th !== "dm:" + uid) return err("Non autorizzato", 403);
+    if (!enabled && me.role !== "admin") return err("La chat dello staff è disattivata dall'admin", 403);
+    if (await tooMany(env, "staff:" + uid, 120)) return err("Troppi messaggi, riprova più tardi", 429);
+    const text = clean(b.text, 800);
+    if (text.length < 1) return err("Scrivi un messaggio");
+    const kind = me.role === "admin" && b.notice && th === "all" ? "notice" : "msg";
+    await env.DB.prepare("INSERT INTO sid_staff(id,thread,user_id,name,role,kind,text,ts) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(rnd(8), th, uid, clean(b.name, 24), me.role, kind, text, Date.now()).run();
+    return J({ ok: true });
+  }
+  return err("Non trovato", 404);
+}
 async function commentRoutes(req, env, path, url) {
   if (req.method === "GET" && path === "/v1/comments") {
     const track = clean(url.searchParams.get("track"), 20);
     if (!/^[\w-]{11}$/.test(track)) return J({ items: [] });
-    const rows = await env.DB.prepare("SELECT c.id,c.user_id,c.name,c.text,c.ts,m.since AS msince FROM sid_comments c LEFT JOIN sid_mod m ON m.user_id=c.user_id WHERE c.track_id=? AND c.hidden=0 ORDER BY c.ts DESC LIMIT 80").bind(track).all();
+    const rows = await env.DB.prepare("SELECT c.id,c.user_id,c.name,c.text,c.ts,m.since AS msince,(SELECT updated FROM sid_avatar a WHERE a.user_id=c.user_id) AS av FROM sid_comments c LEFT JOIN sid_mod m ON m.user_id=c.user_id WHERE c.track_id=? AND c.hidden=0 ORDER BY c.ts DESC LIMIT 80").bind(track).all();
     const uid = await sidFrom(req, env);
     const me = uid ? await roleOf(env, uid) : { role: "user" };
     return J({ me: me.role, items: rows.results.map((r) => ({
       id: r.id, name: r.name, text: r.text, ts: r.ts, mine: !!uid && r.user_id === uid,
-      role: isAdminUid(r.user_id) ? "admin" : r.msince ? "mod" : "user", since: r.msince || 0,
+      role: isAdminUid(r.user_id) ? "admin" : r.msince ? "mod" : "user", since: r.msince || 0, av: r.av || 0,
     })) });
   }
   const uid = await sidFrom(req, env);
@@ -1119,6 +1250,140 @@ async function userFrom(req, env) {
   return r ? r.user_id : null;
 }
 
+
+// ───────── Tempo reale: Sonora Connect e Ascolto insieme via WebSocket (Durable Object) ─────────
+async function liveSocket(req, env, url) {
+  if (req.headers.get("Upgrade") !== "websocket") return err("Serve una connessione WebSocket", 426);
+  if (!env.HUB) return err("Tempo reale non disponibile", 503);
+  const uid = await sidFrom(req, env);
+  if (!uid) return err("Accedi con Sonora ID", 401);
+  const did = clean(url.searchParams.get("did"), 40);
+  if (!/^[\w-]{6,40}$/.test(did)) return err("Dispositivo non valido");
+  const name = clean(url.searchParams.get("name"), 40) || "Dispositivo";
+  let id, role = "guest", kind = "u", code = "";
+  if (url.searchParams.get("k") === "r") {
+    code = clean(url.searchParams.get("code"), 8).toUpperCase();
+    const r = await env.DB.prepare("SELECT host FROM sid_room WHERE code=?").bind(code).first();
+    if (!r) return err("Stanza non trovata o chiusa", 404);
+    id = env.HUB.idFromName("r:" + code);
+    role = r.host === uid + ":" + did ? "host" : "guest";
+    kind = "r";
+  } else if (url.searchParams.get("k") === "s") {
+    // Aggiornamenti live per moderatori e admin
+    if ((await roleOf(env, uid)).role === "user") return err("Non sei un moderatore", 403);
+    id = env.HUB.idFromName("staff");
+    kind = "s";
+  } else {
+    id = env.HUB.idFromName("u:" + uid);
+  }
+  const u = new URL(req.url);
+  u.search = "";
+  u.searchParams.set("did", did); u.searchParams.set("name", name); u.searchParams.set("role", role);
+  u.searchParams.set("kind", kind); u.searchParams.set("code", code);
+  return env.HUB.get(id).fetch(new Request(u.toString(), req));
+}
+
+/** Invia un evento a tutti i moderatori e admin connessi (nuovo ticket, segnalazione, commento...). */
+async function staffPush(env, ev) {
+  try {
+    if (!env.HUB) return;
+    await env.HUB.get(env.HUB.idFromName("staff")).fetch("https://hub/push", { method: "POST", body: JSON.stringify(ev) });
+  } catch (e) { /* il tempo reale è un extra: mai bloccare la richiesta */ }
+}
+
+export class Hub {
+  constructor(ctx, env) { this.ctx = ctx; this.env = env; }
+
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/push") {
+      const msg = await req.text();
+      for (const w of this.ctx.getWebSockets()) { try { w.send(msg); } catch (e) { /* chiuso */ } }
+      return new Response("ok");
+    }
+    const att = { did: u.searchParams.get("did"), name: u.searchParams.get("name"), role: u.searchParams.get("role"), kind: u.searchParams.get("kind"), code: u.searchParams.get("code"), state: null };
+    const pair = new WebSocketPair();
+    for (const w of this.ctx.getWebSockets()) {
+      const a = w.deserializeAttachment();
+      if (a && a.did === att.did) { try { w.close(1000, "replaced"); } catch (e) { /* già chiuso */ } }
+    }
+    this.ctx.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment(att);
+    if (att.kind === "r") {
+      const last = await this.ctx.storage.get("last");
+      pair[1].send(JSON.stringify({ t: "hello", role: att.role, st: last || null, now: Date.now() }));
+      this.count();
+    } else if (att.kind === "u") {
+      const list = this.ctx.getWebSockets().filter((w) => w !== pair[1]).map((w) => w.deserializeAttachment()).filter(Boolean)
+        .map((a) => ({ did: a.did, name: a.name, state: a.state }));
+      pair[1].send(JSON.stringify({ t: "devs", list }));
+      this.others(pair[1], { t: "dev", did: att.did, name: att.name, state: null });
+    } else {
+      pair[1].send(JSON.stringify({ t: "hello" }));
+    }
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  others(ws, obj) {
+    const m = JSON.stringify(obj);
+    for (const w of this.ctx.getWebSockets()) if (w !== ws) { try { w.send(m); } catch (e) { /* chiuso */ } }
+  }
+
+  count() {
+    const n = this.ctx.getWebSockets().length;
+    const m = JSON.stringify({ t: "n", n });
+    for (const w of this.ctx.getWebSockets()) { try { w.send(m); } catch (e) { /* chiuso */ } }
+  }
+
+  async webSocketMessage(ws, raw) {
+    let m;
+    try { m = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)); } catch (e) { return; }
+    const att = ws.deserializeAttachment();
+    if (!att || !m || typeof m.t !== "string") return;
+    if (att.kind === "u") {
+      if (m.t === "state") {
+        att.state = cleanState(m.state); if (att.state) att.state.at = Date.now();
+        ws.serializeAttachment(att);
+        this.others(ws, { t: "dev", did: att.did, name: att.name, state: att.state });
+      } else if (m.t === "cmd") {
+        const cmd = String(m.cmd || "").slice(0, 12), to = String(m.to || "");
+        if (!CONN_CMDS.has(cmd)) return;
+        let sent = false;
+        for (const w of this.ctx.getWebSockets()) {
+          const a = w.deserializeAttachment();
+          if (a && a.did === to) { try { w.send(JSON.stringify({ t: "cmd", cmd, arg: String(m.arg || "").slice(0, 20), from: att.name })); sent = true; } catch (e) { /* chiuso */ } }
+        }
+        if (!sent) ws.send(JSON.stringify({ t: "err", m: "Dispositivo non raggiungibile" }));
+      }
+    } else if (att.kind === "r") {
+      if (att.role !== "host") return;
+      if (m.t === "state") {
+        const st = cleanState(m.state);
+        if (!st) return;
+        const last = { ...st, at: Date.now() };
+        await this.ctx.storage.put("last", last);
+        this.others(ws, { t: "st", st: last, now: Date.now() });
+        try { await this.env.DB.prepare("UPDATE sid_room SET updated=? WHERE code=?").bind(Date.now(), att.code).run(); } catch (e) { /* non critico */ }
+      } else if (m.t === "close") {
+        try { await this.env.DB.prepare("DELETE FROM sid_room WHERE code=?").bind(att.code).run(); } catch (e) { /* non critico */ }
+        this.others(ws, { t: "closed" });
+        for (const w of this.ctx.getWebSockets()) { try { w.close(1000, "closed"); } catch (e) { /* chiuso */ } }
+        await this.ctx.storage.deleteAll();
+      }
+    }
+  }
+
+  async webSocketClose(ws, code) {
+    const att = ws.deserializeAttachment();
+    try { ws.close(code && code !== 1005 ? code : 1000); } catch (e) { /* già chiuso */ }
+    if (!att) return;
+    if (att.kind === "u") this.others(ws, { t: "gone", did: att.did });
+    else if (att.kind === "r") this.count();
+  }
+
+  async webSocketError(ws) { await this.webSocketClose(ws, 1011); }
+}
+
 export default {
   // CORS aperto: l'API è usata anche dal player web separato (cartella web/). L'autenticazione è nel token, non nei cookie.
   async fetch(req, env) {
@@ -1228,6 +1493,15 @@ export default {
       if (path.startsWith("/v1/id/inbox")) return await inboxRoutes(req, env, path);
       if (path.startsWith("/v1/id/tickets")) return await ticketRoutes(req, env, path);
       if (path.startsWith("/v1/id/mod/")) return await modRoutes(req, env, path);
+      if (path.startsWith("/v1/id/support/") || path.startsWith("/v1/id/staff/") || path === "/v1/id/avatar") return await supportRoutes(req, env, path);
+      if (path.startsWith("/v1/avatar/c/")) {
+        const mm = path.match(/^\/v1\/avatar\/c\/([a-f0-9]{16})$/);
+        if (!mm) return err("Non trovato", 404);
+        const a = await env.DB.prepare("SELECT a.data FROM sid_comments c JOIN sid_avatar a ON a.user_id=c.user_id WHERE c.id=?").bind(mm[1]).first();
+        if (!a) return err("Nessuna foto", 404);
+        return new Response(Uint8Array.from(atob(a.data), (ch) => ch.charCodeAt(0)), { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=3600" } });
+      }
+      if (path === "/v1/live/ws") return await liveSocket(req, env, url);
       if (path.startsWith("/v1/live/") || path.startsWith("/v1/community/") || path.startsWith("/v1/id/community/")) return await liveRoutes(req, env, path, url);
       if (path === "/v1/comments" || path.startsWith("/v1/id/comments")) return await commentRoutes(req, env, path, url);
       if (path.startsWith("/v1/id/ded")) return await dedRoutes(req, env, path);

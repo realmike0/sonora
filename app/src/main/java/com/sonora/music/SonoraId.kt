@@ -184,6 +184,7 @@ object SonoraId {
             store.setLikedFromSync(remote)
             p.edit().remove("sid_removed").apply()
             syncPlaylists(c, store)
+            runCatching { avatarPull(c) }
             message = "Sincronizzato"
         } catch (e: IOException) {
             message = e.message ?: "Sincronizzazione non riuscita"
@@ -256,7 +257,7 @@ object SonoraId {
 
     // ───────── Commenti Sonora e album in attesa ─────────
 
-    data class SonoraComment(val id: String, val name: String, val text: String, val ts: Long, val mine: Boolean, val role: String = "user", val since: Long = 0L)
+    data class SonoraComment(val id: String, val name: String, val text: String, val ts: Long, val mine: Boolean, val role: String = "user", val since: Long = 0L, val av: Long = 0L)
     data class Upcoming(val id: String, val artist: String, val album: String, val cover: String?, val release: Long)
 
     suspend fun comments(c: Context, trackId: String): List<SonoraComment> {
@@ -266,7 +267,7 @@ object SonoraId {
         return (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
             SonoraComment(o.optString("id"), o.optString("name"), o.optString("text"), o.optLong("ts"), o.optBoolean("mine"),
-                o.optString("role", "user"), o.optLong("since"))
+                o.optString("role", "user"), o.optLong("since"), o.optLong("av"))
         }
     }
 
@@ -384,7 +385,7 @@ object SonoraId {
     }
 
     suspend fun roomCreate(c: Context, st: LiveState): String =
-        call(c, "POST", "/v1/live/room/create", JSONObject().put("state", st.json()), auth = true).optString("code")
+        call(c, "POST", "/v1/live/room/create", JSONObject().put("state", st.json()).put("did", Framework.deviceId(c)), auth = true).optString("code")
 
     suspend fun roomGet(c: Context, code: String): RoomInfo {
         val r = call(c, "GET", "/v1/live/room?code=" + code.trim().uppercase(), null, auth = true)
@@ -433,4 +434,119 @@ object SonoraId {
     suspend fun savedShared(c: Context, id: String) { runCatching { call(c, "POST", "/v1/id/community/playlists/$id/save", JSONObject(), auth = true) } }
     suspend fun reportShared(c: Context, id: String) { call(c, "POST", "/v1/id/community/playlists/$id/report", JSONObject(), auth = true) }
     suspend fun deleteShared(c: Context, id: String) { call(c, "DELETE", "/v1/id/community/playlists/$id", null, auth = true) }
+
+    // ───────── Assistenza (chatbot AI), staff e foto profilo ─────────
+
+    data class BotReply(val reply: String, val human: Boolean)
+    data class StaffMsg(val id: String, val name: String, val role: String, val kind: String, val text: String, val ts: Long, val mine: Boolean)
+    data class StaffDm(val uid: String, val name: String, val last: Long)
+    data class StaffState(val enabled: Boolean, val role: String, val me: String, val dms: List<StaffDm>)
+
+    /** Cambia a ogni foto nuova: le schermate che la mostrano si aggiornano. */
+    var avatarVersion by mutableStateOf(0)
+        private set
+
+    fun avatarFile(c: Context) = java.io.File(c.filesDir, "avatar.jpg")
+
+    suspend fun botAsk(c: Context, text: String, hist: List<Pair<Boolean, String>>): BotReply {
+        val h = JSONArray(hist.takeLast(6).map { JSONObject().put("r", if (it.first) "u" else "b").put("t", it.second) })
+        val r = call(c, "POST", "/v1/id/support/bot", JSONObject().put("text", text).put("hist", h), auth = true)
+        return BotReply(r.optString("reply"), r.optBoolean("human"))
+    }
+
+    // Ticket visti dai moderatori
+    suspend fun staffTickets(c: Context): List<TicketRow> {
+        val a = call(c, "GET", "/v1/id/support/tickets", null, auth = true).optJSONArray("items") ?: JSONArray()
+        return (0 until a.length()).map { val o = a.getJSONObject(it); TicketRow(o.optString("id"), o.optString("subject"), o.optString("status"), o.optLong("updated")) }
+    }
+
+    suspend fun staffTicket(c: Context, id: String): TicketFull {
+        val r = call(c, "GET", "/v1/id/support/tickets/$id", null, auth = true)
+        val a = r.optJSONArray("messages") ?: JSONArray()
+        return TicketFull(r.optString("id"), r.optString("subject"), r.optString("status"),
+            (0 until a.length()).map { val o = a.getJSONObject(it); TicketMsg(o.optString("side"), o.optString("text"), o.optLong("ts")) })
+    }
+
+    suspend fun staffTicketMsg(c: Context, id: String, text: String) {
+        call(c, "POST", "/v1/id/support/tickets/$id/msg", JSONObject().put("text", text), auth = true)
+    }
+
+    suspend fun staffTicketClose(c: Context, id: String) {
+        call(c, "POST", "/v1/id/support/tickets/$id/close", JSONObject(), auth = true)
+    }
+
+    // Chat dello staff
+    suspend fun staffState(c: Context): StaffState {
+        val r = call(c, "GET", "/v1/id/staff/state", null, auth = true)
+        val a = r.optJSONArray("dms") ?: JSONArray()
+        return StaffState(
+            r.optBoolean("enabled", true), r.optString("role", "mod"), r.optString("me"),
+            (0 until a.length()).map { val o = a.getJSONObject(it); StaffDm(o.optString("uid"), o.optString("name"), o.optLong("last")) }
+        )
+    }
+
+    suspend fun staffMsgs(c: Context, thread: String): Pair<Boolean, List<StaffMsg>> {
+        val r = call(c, "GET", "/v1/id/staff/msgs?t=" + java.net.URLEncoder.encode(thread, "UTF-8"), null, auth = true)
+        val a = r.optJSONArray("items") ?: JSONArray()
+        return r.optBoolean("enabled", true) to (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            StaffMsg(o.optString("id"), o.optString("name"), o.optString("role"), o.optString("kind"), o.optString("text"), o.optLong("ts"), o.optBoolean("mine"))
+        }
+    }
+
+    suspend fun staffSend(c: Context, thread: String, name: String, text: String, notice: Boolean = false) {
+        call(c, "POST", "/v1/id/staff/msg", JSONObject().put("t", thread).put("name", name).put("text", text).put("notice", notice), auth = true)
+    }
+
+    suspend fun staffToggle(c: Context, on: Boolean) {
+        call(c, "POST", "/v1/id/staff/toggle", JSONObject().put("on", on), auth = true)
+    }
+
+    // Foto profilo
+    /** Ritaglia al centro in quadrato, riduce e comprime in JPEG (poche decine di KB), poi la salva e la manda al server. */
+    suspend fun setAvatar(c: Context, uri: android.net.Uri) {
+        val bytes = withContext(Dispatchers.IO) {
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+            val bmp = c.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                ?: throw IOException("Immagine non leggibile")
+            val side = minOf(bmp.width, bmp.height)
+            val sq = android.graphics.Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+            val small = android.graphics.Bitmap.createScaledBitmap(sq, 256, 256, true)
+            var q = 85
+            var out: ByteArray
+            do {
+                val s = java.io.ByteArrayOutputStream()
+                small.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, s)
+                out = s.toByteArray()
+                q -= 10
+            } while (out.size > 40_000 && q > 25)
+            out
+        }
+        withContext(Dispatchers.IO) { avatarFile(c).writeBytes(bytes) }
+        prefs(c).edit().putLong("avatar_updated", System.currentTimeMillis()).apply()
+        avatarVersion++
+        if (signedIn) {
+            call(c, "PUT", "/v1/id/avatar", JSONObject().put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)), auth = true)
+        }
+    }
+
+    /** Dopo l'accesso o la sincronizzazione: se sul server c'è una foto più recente di quella del telefono, la scarica. */
+    suspend fun avatarPull(c: Context) {
+        if (!signedIn) return
+        val r = call(c, "GET", "/v1/id/avatar", null, auth = true)
+        val data = r.optString("data")
+        val up = r.optLong("updated")
+        val local = prefs(c).getLong("avatar_updated", 0L)
+        if (data.isNotEmpty() && up > local) {
+            withContext(Dispatchers.IO) { avatarFile(c).writeBytes(android.util.Base64.decode(data, android.util.Base64.DEFAULT)) }
+            prefs(c).edit().putLong("avatar_updated", up).apply()
+            avatarVersion++
+        } else if (data.isEmpty() && avatarFile(c).exists() && local > 0) {
+            // Foto scelta prima di accedere: si carica ora.
+            val b = withContext(Dispatchers.IO) { avatarFile(c).readBytes() }
+            call(c, "PUT", "/v1/id/avatar", JSONObject().put("data", android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)), auth = true)
+        }
+    }
+
+    fun avatarUrl(c: Context, commentId: String, v: Long) = Tracking.serverUrl(c) + "/v1/avatar/c/$commentId?v=$v"
 }

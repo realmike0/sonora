@@ -134,7 +134,8 @@ private fun SettingsHub(vm: PlayerViewModel, onClose: () -> Unit, open: (String)
         }
         Spacer(Modifier.height(20.dp))
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            val rows = listOf(
+            val rows = listOfNotNull(
+                if (SonoraId.isMod) Triple("staff", Icons.Rounded.ManageAccounts, tr("Staff")) else null,
                 Triple("style", Icons.Rounded.Palette, tr("Style")),
                 Triple("player", Icons.Rounded.MusicNote, tr("Player")),
                 Triple("advanced", Icons.Rounded.Tune, tr("Advanced")),
@@ -230,8 +231,27 @@ private fun SettingsHeader(name: String, hasFramework: Boolean) {
                 }
             )
         }
-        Box(Modifier.size(150.dp).clip(shape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-            if (hasFramework) {
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) scope.launch { runCatching { SonoraId.setAvatar(context, uri) } }
+        }
+        val avatar = SonoraId.avatarFile(context)
+        val avVersion = SonoraId.avatarVersion
+        Box(
+            Modifier.size(150.dp).clip(shape).background(MaterialTheme.colorScheme.primaryContainer)
+                .clickable {
+                    picker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (avatar.exists()) {
+                coil.compose.AsyncImage(
+                    model = remember(avVersion) { avatar },
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (hasFramework) {
                 coil.compose.AsyncImage(
                     model = remember { com.sonora.music.Framework.avatarUri },
                     contentDescription = null,
@@ -264,8 +284,18 @@ private fun SettingsPage(vm: PlayerViewModel, page: String, onBack: () -> Unit, 
         try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
     }
     val title = when (page) {
-        "manage" -> tr("Gestisci"); "inbox" -> tr("Posta in arrivo"); "style" -> tr("Style"); "player" -> tr("Player")
+        "manage" -> tr("Gestisci"); "inbox" -> tr("Posta in arrivo"); "staff" -> tr("Staff"); "style" -> tr("Style"); "player" -> tr("Player")
         "advanced" -> tr("Advanced"); "languages" -> tr("Languages"); else -> tr("Info")
+    }
+    if (page == "staff") {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Indietro")) }
+                Text(title, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold))
+            }
+            StaffPage(store.userName, Modifier.weight(1f).fillMaxWidth())
+        }
+        return
     }
     if (page == "inbox") {
         // La posta ha il suo scorrimento (e la chat il campo fisso sopra la tastiera): niente scroll della pagina.

@@ -278,6 +278,10 @@ private fun ArtistContent(
                                 onClick = { songs.forEach { vm.addToQueue(it) }; menu = false }
                             )
                             DropdownMenuItem(
+                                text = { Text(tr("Community dell'artista")) },
+                                onClick = { vm.artistCommunity = page.name; menu = false }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(tr("Riproduci dopo")) },
                                 onClick = { songs.reversed().forEach { vm.playNext(it) }; menu = false }
                             )

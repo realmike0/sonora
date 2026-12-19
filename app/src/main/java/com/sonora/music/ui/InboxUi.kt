@@ -67,6 +67,8 @@ fun InboxPage(startNew: Boolean, modifier: Modifier = Modifier) {
     var tickets by remember { mutableStateOf<List<SonoraId.TicketRow>>(emptyList()) }
     var openTicket by remember { mutableStateOf<String?>(null) }
     var compose by remember { mutableStateOf(startNew) }
+    var bot by remember { mutableStateOf(false) }
+    var preset by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -78,7 +80,7 @@ fun InboxPage(startNew: Boolean, modifier: Modifier = Modifier) {
         } catch (e: Exception) { error = e.message; if (items == null) items = emptyList() }
     }
 
-    BackHandler(enabled = openTicket != null) { openTicket = null; reload++ }
+    BackHandler(enabled = openTicket != null || bot) { if (bot && openTicket == null) bot = false else { openTicket = null; reload++ } }
 
     if (!SonoraId.signedIn) {
         Text(tr("Accedi con Sonora ID da Gestisci per usare la posta."), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier.padding(20.dp))
@@ -86,9 +88,10 @@ fun InboxPage(startNew: Boolean, modifier: Modifier = Modifier) {
     }
     val t = openTicket
     if (t != null) { TicketChat(t, modifier) { openTicket = null; reload++ }; return }
+    if (bot && !compose) { BotChat(onHuman = { preset = it; compose = true }, onBack = { bot = false }, modifier = modifier); return }
 
     Column(modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 64.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { compose = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(tr("Apri un ticket con l'admin")) }
+        Button(onClick = { bot = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(tr("Assistenza (AI e moderatori)")) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (tickets.isNotEmpty()) {
             Text(tr("Ticket"), style = MaterialTheme.typography.titleMedium)
@@ -129,7 +132,7 @@ fun InboxPage(startNew: Boolean, modifier: Modifier = Modifier) {
 
     if (compose) {
         var subject by remember { mutableStateOf("") }
-        var text by remember { mutableStateOf("") }
+        var text by remember { mutableStateOf(preset) }
         var sending by remember { mutableStateOf(false) }
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
@@ -146,7 +149,7 @@ fun InboxPage(startNew: Boolean, modifier: Modifier = Modifier) {
                 TextButton(enabled = !sending && subject.length >= 3 && text.length >= 3, onClick = {
                     sending = true; err = null
                     scope.launch {
-                        try { openTicket = SonoraId.newTicket(context, subject, text); compose = false }
+                        try { openTicket = SonoraId.newTicket(context, subject, text); compose = false; bot = false }
                         catch (e: Exception) { err = e.message } finally { sending = false }
                     }
                 }) { Text(tr("Invia")) }
@@ -193,7 +196,7 @@ private fun TicketChat(id: String, modifier: Modifier = Modifier, onBack: () -> 
                             modifier = Modifier.fillMaxWidth(0.82f)
                         ) {
                             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                if (!mine) Text("Admin", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                if (!mine) Text(tr(if (m.side == "mod") "Moderatore" else "Admin"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 Text(m.text)
                                 Text(when_(m.ts), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

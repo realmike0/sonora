@@ -158,7 +158,7 @@ fun CommentsSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
 
 /** Commenti di Sonora: servono un Sonora ID verificato per scrivere; l'AI controlla ogni commento prima di pubblicarlo. */
 @Composable
-private fun SonoraComments(vm: PlayerViewModel, trackId: String) {
+internal fun SonoraComments(vm: PlayerViewModel, trackId: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var list by remember(trackId) { mutableStateOf<List<com.sonora.music.SonoraId.SonoraComment>?>(null) }
@@ -181,7 +181,15 @@ private fun SonoraComments(vm: PlayerViewModel, trackId: String) {
                         Box(
                             Modifier.size(36.dp).androidx_clip().background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
-                        ) { Text(c.name.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                        ) {
+                            Text(c.name.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            if (c.av > 0) coil.compose.AsyncImage(
+                                model = com.sonora.music.SonoraId.avatarUrl(context, c.id, c.av),
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -276,3 +284,26 @@ private fun SonoraComments(vm: PlayerViewModel, trackId: String) {
 }
 
 private fun Modifier.androidx_clip(): Modifier = this.clip(CircleShape)
+
+/** Chiave dei commenti di un artista: 11 caratteri, come un id di brano, così il server li tratta allo stesso modo. */
+fun artistKey(name: String): String =
+    "a_" + java.security.MessageDigest.getInstance("SHA-1").digest(name.trim().lowercase().toByteArray())
+        .joinToString("") { "%02x".format(it) }.take(9)
+
+/** Community dell'artista: uno spazio di discussione per i fan, con lo stesso controllo dei commenti. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ArtistCommunitySheet(vm: PlayerViewModel, artist: String, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
+            Text(tr("Community") + " · " + artist, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text(
+                tr("Parla di questo artista con gli altri fan di Sonora."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            SonoraComments(vm, artistKey(artist))
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

@@ -7,7 +7,9 @@ import android.content.ComponentName
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import org.json.JSONObject
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -56,6 +58,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var dedOpen by mutableStateOf(false)
     var mashupOpen by mutableStateOf(false)
     var toolsOpen by mutableStateOf(false)
+    var artistCommunity by mutableStateOf<String?>(null)
     var speed by mutableStateOf(1f)
         private set
     var pitch by mutableStateOf(1f)
@@ -415,6 +418,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(tracks: List<Track>, index: Int, fromSearch: Boolean = false) {
+        if (guestLocked()) return
         val c = controller ?: return
         if (tracks.isEmpty()) return
         queueFromSearch = fromSearch
@@ -488,15 +492,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlay() {
+        if (guestLocked()) return
         val c = controller ?: return
         if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) c.pause() else c.play()
     }
 
     fun next() {
+        if (guestLocked()) return
         controller?.seekToNext()
     }
 
     fun previous() {
+        if (guestLocked()) return
         controller?.seekToPrevious()
     }
 
@@ -522,12 +529,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var roomMsg by mutableStateOf<String?>(null)
         private set
 
-    fun setConnect(on: Boolean) {
-        connectOn = on
-        livePrefs.edit().putBoolean("connect_on", on).apply()
-        if (!on) liveDevices = emptyList()
-    }
-
     private fun myLiveState(): SonoraId.LiveState? = nowPlaying?.let {
         val c = controller
         SonoraId.LiveState(
@@ -536,46 +537,76 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    private var connSock: LiveSocket? = null
+    private var roomSock: LiveSocket? = null
+    private val devMap = LinkedHashMap<String, SonoraId.LiveDevice>()
+    var roomCount by mutableIntStateOf(0)
+        private set
+    private var hostSt: SonoraId.LiveState? = null
+    private var hostStAt = 0L
+    private var hostLoadAt = 0L
+    private var sentId: String? = null
+    private var sentPlaying = false
+    private var sentPos = 0L
+    private var sentT = 0L
+
     init { startLive() }
 
-    private fun startLive() {
-        // Presenza e comandi: ogni 5 s mentre suona o con la schermata aperta, ogni 30 s altrimenti (solo se Connect è attivo).
-        viewModelScope.launch {
-            while (true) {
-                delay(if (liveOpen || wantsPlay) 5_000L else 30_000L)
-                if (!connectOn || !SonoraId.signedIn) continue
-                try {
-                    val r = SonoraId.livePing(getApplication(), myLiveState())
-                    liveDevices = r.devices
-                    liveError = null
-                    r.cmds.forEach { (cmd, arg) -> runRemote(cmd, arg) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    liveError = e.message
+    private fun toast(m: String) = android.widget.Toast.makeText(getApplication(), com.sonora.music.ui.tr(m), android.widget.Toast.LENGTH_SHORT).show()
+
+    private fun startConnect() {
+        connSock?.close()
+        devMap.clear(); liveDevices = emptyList()
+        connSock = LiveSocket(getApplication(), "k=u", onOpen = { liveError = null; pushState(true) }, onMsg = { m ->
+            when (m.optString("t")) {
+                "devs" -> {
+                    devMap.clear()
+                    val a = m.optJSONArray("list")
+                    if (a != null) for (i in 0 until a.length()) devOf(a.getJSONObject(i))?.let { devMap[it.did] = it }
+                    liveDevices = devMap.values.toList()
                 }
+                "dev" -> { devOf(m)?.let { devMap[it.did] = it }; liveDevices = devMap.values.toList() }
+                "gone" -> { devMap.remove(m.optString("did")); liveDevices = devMap.values.toList() }
+                "cmd" -> runRemote(m.optString("cmd"), m.optString("arg"))
+                "err" -> liveError = m.optString("m")
             }
+        }, onDown = { fatal -> liveError = fatal ?: "Riconnessione…" }).also { it.start() }
+    }
+
+    private fun devOf(o: JSONObject): SonoraId.LiveDevice? {
+        val did = o.optString("did").ifEmpty { return null }
+        val s = o.optJSONObject("state")
+        val st = s?.takeIf { it.optString("id").isNotEmpty() }?.let {
+            SonoraId.LiveState(it.optString("id"), it.optString("title"), it.optString("artist"), it.optString("thumb").ifEmpty { null },
+                it.optLong("pos"), it.optLong("dur"), it.optBoolean("playing"), it.optLong("at"))
         }
-        // Stanza di ascolto insieme: ogni 2,5 s.
+        return SonoraId.LiveDevice(did, o.optString("name"), st)
+    }
+
+    private fun stateJson(s: SonoraId.LiveState) = JSONObject().put("id", s.id).put("title", s.title).put("artist", s.artist)
+        .put("thumb", s.thumb ?: "").put("pos", s.pos).put("dur", s.dur).put("playing", s.playing)
+
+    /** Manda subito il mio stato (Connect) e, se sono l'host, quello della stanza. */
+    private fun pushState(force: Boolean = false) {
+        val s = myLiveState() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val expected = if (sentPlaying) sentPos + (now - sentT) else sentPos
+        val changed = s.id != sentId || s.playing != sentPlaying || kotlin.math.abs(s.pos - expected) > 1500L
+        if (!force && !changed && now - sentT < 4000L) return
+        sentId = s.id; sentPlaying = s.playing; sentPos = s.pos; sentT = now
+        val msg = JSONObject().put("t", "state").put("state", stateJson(s))
+        if (connectOn) connSock?.takeIf { it.connected }?.send(msg)
+        if (roomHost) roomSock?.takeIf { it.connected }?.send(msg)
+    }
+
+    private fun startLive() {
         viewModelScope.launch {
             while (true) {
-                delay(2_500L)
-                val code = roomCode ?: continue
+                delay(700L)
                 if (!SonoraId.signedIn) continue
-                try {
-                    if (roomHost) {
-                        myLiveState()?.let { SonoraId.roomSet(getApplication(), code, it) }
-                    } else {
-                        applyRoom(SonoraId.roomGet(getApplication(), code))
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    roomMsg = e.message
-                    if (e.message?.contains("chius") == true || e.message?.contains("non trovata") == true) {
-                        roomCode = null; roomHost = false
-                    }
-                }
+                if (connectOn && connSock == null) startConnect()
+                pushState()
+                if (roomCode != null && !roomHost) followHost()
             }
         }
     }
@@ -591,27 +622,61 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Telecomando: manda un comando a un altro tuo dispositivo con Sonora Connect acceso. */
+    fun setConnect(on: Boolean) {
+        connectOn = on
+        livePrefs.edit().putBoolean("connect_on", on).apply()
+        if (on) { if (SonoraId.signedIn) startConnect() else liveError = "Accedi con Sonora ID" }
+        else { connSock?.close(); connSock = null; devMap.clear(); liveDevices = emptyList() }
+    }
+
+    /** Telecomando: comando istantaneo a un altro tuo dispositivo con Sonora Connect acceso. */
     fun sendRemote(did: String, cmd: String, arg: String = "") {
-        viewModelScope.launch {
-            try {
-                SonoraId.liveCmd(getApplication(), did, cmd, arg)
-                liveError = null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                liveError = e.message
+        val ok = connSock?.send(JSONObject().put("t", "cmd").put("to", did).put("cmd", cmd).put("arg", arg)) ?: false
+        if (!ok) liveError = "Non connesso"
+    }
+
+    private fun openRoom(code: String) {
+        roomSock?.close()
+        hostSt = null
+        roomCode = code; roomHost = false; roomCount = 0; roomMsg = null
+        roomSock = LiveSocket(getApplication(), "k=r&code=$code", onMsg = { m ->
+            when (m.optString("t")) {
+                "hello" -> {
+                    roomHost = m.optString("role") == "host"
+                    roomMsg = null
+                    if (roomHost) pushState(true) else gotHost(m.optJSONObject("st"), m.optLong("now"))
+                }
+                "st" -> if (!roomHost) gotHost(m.optJSONObject("st"), m.optLong("now"))
+                "n" -> roomCount = m.optInt("n")
+                "closed" -> {
+                    toast("La stanza è stata chiusa dall'host")
+                    roomSock?.close(); roomSock = null; roomCode = null; roomHost = false; hostSt = null
+                }
             }
-        }
+        }, onDown = { fatal ->
+            if (fatal != null) {
+                roomMsg = fatal
+                roomSock?.close(); roomSock = null; roomCode = null; roomHost = false
+            }
+        }).also { it.start() }
+    }
+
+    private fun gotHost(o: JSONObject?, serverNow: Long) {
+        val s = o?.takeIf { it.optString("id").isNotEmpty() } ?: return
+        val st = SonoraId.LiveState(s.optString("id"), s.optString("title"), s.optString("artist"), s.optString("thumb").ifEmpty { null },
+            s.optLong("pos"), s.optLong("dur"), s.optBoolean("playing"), s.optLong("at"))
+        // Tolgo l'età del dato: la posizione è riferita al momento in cui l'host l'ha inviata.
+        val age = (serverNow - st.at).coerceAtLeast(0L)
+        hostSt = st.copy(pos = st.pos + if (st.playing) age else 0L)
+        hostStAt = android.os.SystemClock.elapsedRealtime()
+        followHost()
     }
 
     fun createRoom() {
         viewModelScope.launch {
             try {
                 val st = myLiveState() ?: throw java.io.IOException("Avvia prima un brano")
-                roomCode = SonoraId.roomCreate(getApplication(), st)
-                roomHost = true
-                roomMsg = null
+                openRoom(SonoraId.roomCreate(getApplication(), st))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -621,43 +686,46 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun joinRoom(code: String) {
-        viewModelScope.launch {
-            try {
-                val r = SonoraId.roomGet(getApplication(), code)
-                roomCode = code.trim().uppercase()
-                roomHost = r.host
-                roomMsg = null
-                applyRoom(r)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                roomMsg = e.message
-            }
-        }
+        openRoom(code.trim().uppercase())
     }
 
     fun leaveRoom() {
         val code = roomCode ?: return
-        val host = roomHost
-        roomCode = null; roomHost = false; roomMsg = null
-        if (host) viewModelScope.launch { runCatching { SonoraId.roomClose(getApplication(), code) } }
+        if (roomHost) {
+            roomSock?.send(JSONObject().put("t", "close"))
+            viewModelScope.launch { delay(400L); runCatching { SonoraId.roomClose(getApplication(), code) } }
+        }
+        val s = roomSock
+        roomSock = null; roomCode = null; roomHost = false; roomMsg = null; hostSt = null
+        viewModelScope.launch { delay(600L); s?.close() }
     }
 
     /** Chi entra nella stanza segue l'host: stesso brano, stessa posizione, play e pausa insieme. */
-    private fun applyRoom(r: SonoraId.RoomInfo) {
-        if (r.host) return
-        val st = r.state ?: return
+    private fun followHost() {
+        val st = hostSt ?: return
         val c = controller ?: return
-        val target = (st.pos + if (st.playing) (r.now - st.at).coerceAtLeast(0L) else 0L).coerceAtLeast(0L)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val target = (st.pos + if (st.playing) now - hostStAt else 0L).coerceAtLeast(0L)
         if (nowPlaying?.id != st.id) {
+            if (now - hostLoadAt < 4000L) return
+            hostLoadAt = now
             queueFromSearch = false
             c.setMediaItems(listOf(Track(st.id, st.title, st.artist, st.thumb, st.dur / 1000).toMediaItem()), 0, target)
             c.prepare()
             c.playWhenReady = st.playing
             return
         }
-        if (c.mediaItemCount > 0 && kotlin.math.abs(c.currentPosition - target) > 2500L) c.seekTo(target)
+        if (c.mediaItemCount > 0 && kotlin.math.abs(c.currentPosition - target) > 2000L && now - hostLoadAt > 2500L) {
+            hostLoadAt = now
+            c.seekTo(target)
+        }
         if (c.playWhenReady != st.playing) c.playWhenReady = st.playing
+    }
+
+    /** Chi segue l'host non può comandare la riproduzione. */
+    private fun guestLocked(): Boolean {
+        if (roomCode != null && !roomHost) { toast("Stai seguendo l'host: i comandi li ha lui"); return true }
+        return false
     }
 
     /** Apre un link di YouTube Music / YouTube (condiviso da un'altra app o incollato nella ricerca). */
@@ -672,6 +740,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun seekToMs(ms: Long) {
+        if (guestLocked()) return
         val c = controller ?: return
         c.seekTo(ms)
         positionMs = ms

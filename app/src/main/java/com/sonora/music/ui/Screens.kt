@@ -285,6 +285,7 @@ fun SonoraScreen(vm: PlayerViewModel) {
         }
     }
 
+    vm.artistCommunity?.let { ArtistCommunitySheet(vm, it, onDismiss = { vm.artistCommunity = null }) }
     if (vm.liveOpen) LiveSheet(vm, onDismiss = { vm.liveOpen = false })
     if (vm.communityOpen) CommunitySheet(vm, onDismiss = { vm.communityOpen = false })
     if (vm.toolsOpen) PlayerToolsSheet(vm, onDismiss = { vm.toolsOpen = false })

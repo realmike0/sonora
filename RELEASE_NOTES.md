@@ -1,3 +1,12 @@
+## Sonora 0.90-beta (part 6)
+
+**Fix**
+- Sonora Connect and Listen together now run in real time over a WebSocket (no more polling): commands and playback state arrive instantly
+- Listen together: the host is the phone that created the room (not the account), so you can test with the same Sonora ID on two phones
+- Guests follow the host: same song, same position, play/pause together; guests can no longer pick songs, pause, seek or skip
+- Closing the room from the host closes it for everyone; guests see how many people are listening
+- Server: needs a new deploy (Durable Object "Hub")
+
 ## Sonora 0.90-beta (part 5)
 
 **New**
@@ -9,6 +18,10 @@
 - Reports weigh more when they come from moderators, and the admin's report hides a comment right away
 - Fix: the AI rating card (overall pie chart, per-song scores) no longer disappears after showing: it keeps the last rating, caches it in memory, and offers a retry if the request fails
 - "Sync now" button in Settings → Info: favorites and playlists created in the app are the same on all your phones
+- Support: Inbox -> "Support" opens an AI assistant for common questions; "Talk to a moderator" turns the chat into a ticket
+- Moderators can now answer tickets from the new Staff page in Settings, which also has the moderators' group chat and a direct chat with the admin; the admin can post notices and turn the staff chat off
+- Profile picture: tap the circle in Settings to change it; it is synced with your Sonora ID and shown next to your comments
+- Artist community: artist page -> menu -> "Artist community" (fan discussion with the same AI and moderator checks as comments)
 - Sonora Connect: control your other phones with the same Sonora ID (play/pause/previous/next, see what they play). Opt-in switch in the timer sheet -> "Sonora Connect and Listen together"
 - Listen together: create a room, share the 6-letter code, everyone hears the same song at the same time (the creator controls)
 - Share a song as a YouTube Music link from the song menu; open or share YouTube Music / youtu.be links into Sonora, or paste one in the search box

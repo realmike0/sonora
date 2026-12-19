@@ -9,3 +9,11 @@ database_id = "1c5ec0c3-defc-4a34-8843-4cc5da81e477"
 
 [ai]
 binding = "AI"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub"]
