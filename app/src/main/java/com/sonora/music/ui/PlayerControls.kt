@@ -171,10 +171,10 @@ internal fun RoundAction(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        if (pressed) 0.88f else 1f, spring(Spring.DampingRatioHighBouncy, Spring.StiffnessMedium), label = "raScale"
+        if (pressed) 0.92f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium), label = "raScale"
     )
     val corner by animateIntAsState(
-        if (pressed) 32 else 50, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow), label = "raCorner"
+        if (pressed) 32 else 50, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "raCorner"
     )
     FilledIconButton(
         onClick = onClick,
@@ -200,10 +200,10 @@ internal fun PausePill(vm: PlayerViewModel, modifier: Modifier = Modifier, width
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        if (pressed) 0.92f else 1f, spring(Spring.DampingRatioHighBouncy, Spring.StiffnessMedium), label = "ppScale"
+        if (pressed) 0.96f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium), label = "ppScale"
     )
     val corner by animateIntAsState(
-        if (vm.wantsPlay) 32 else 50, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow), label = "ppCorner"
+        if (vm.wantsPlay) 32 else 50, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessLow), label = "ppCorner"
     )
     FilledIconButton(
         onClick = vm::togglePlay,

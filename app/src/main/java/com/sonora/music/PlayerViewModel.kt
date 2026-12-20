@@ -570,7 +570,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 "cmd" -> runRemote(m.optString("cmd"), m.optString("arg"))
                 "err" -> liveError = m.optString("m")
             }
-        }, onDown = { fatal -> liveError = fatal ?: "Riconnessione…" }).also { it.start() }
+        }, onDown = { fatal ->
+            if (fatal != null) {
+                // Errore definitivo (sessione scaduta / non autorizzato): fermo senza martellare il server.
+                val dead = connSock
+                connSock = null
+                connectOn = false
+                livePrefs.edit().putBoolean("connect_on", false).apply()
+                dead?.close()
+                liveError = fatal
+            } else {
+                liveError = "Riconnessione…"
+            }
+        }).also { it.start() }
     }
 
     private fun devOf(o: JSONObject): SonoraId.LiveDevice? {
@@ -635,14 +647,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (!ok) liveError = "Non connesso"
     }
 
-    private fun openRoom(code: String) {
+    private fun openRoom(code: String, asHost: Boolean = false) {
         roomSock?.close()
         hostSt = null
-        roomCode = code; roomHost = false; roomCount = 0; roomMsg = null
+        roomCode = code; roomHost = asHost; roomCount = 0; roomMsg = null
         roomSock = LiveSocket(getApplication(), "k=r&code=$code", onMsg = { m ->
             when (m.optString("t")) {
                 "hello" -> {
-                    roomHost = m.optString("role") == "host"
+                    val serverHost = m.optString("role") == "host"
+                    // Chi ha creato la stanza resta host anche se il server ha dubbi sul device id.
+                    if (asHost) roomHost = true else roomHost = serverHost
                     roomMsg = null
                     if (roomHost) pushState(true) else gotHost(m.optJSONObject("st"), m.optLong("now"))
                 }
@@ -677,8 +691,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val st = myLiveState() ?: throw java.io.IOException("Avvia prima un brano")
-                openRoom(SonoraId.roomCreate(getApplication(), st))
-                roomHost = true // l'ho creata io; il server lo conferma subito dopo
+                val code = SonoraId.roomCreate(getApplication(), st)
+                openRoom(code, asHost = true)
+                roomHost = true // l'ho creata io: posso comandare subito
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

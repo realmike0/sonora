@@ -750,14 +750,20 @@ async function liveRoutes(req, env, path, url) {
     const st = cleanState(b.state);
     const r = await env.DB.prepare("SELECT host FROM sid_room WHERE code=?").bind(code).first();
     if (!r) return err("Stanza chiusa", 404);
-    if (r.host !== uid) return err("Solo chi ha creato la stanza la controlla", 403);
+    const hostUid = String(r.host || "").split(":")[0];
+    if (r.host !== uid && hostUid !== uid) return err("Solo chi ha creato la stanza la controlla", 403);
     const now = Date.now();
     await env.DB.prepare("UPDATE sid_room SET state=?,updated=? WHERE code=?").bind(JSON.stringify({ ...(st || {}), at: now }), now, code).run();
     return J({ ok: true });
   }
   if (req.method === "POST" && path === "/v1/live/room/close") {
     const b = await req.json();
-    await env.DB.prepare("DELETE FROM sid_room WHERE code=? AND host=?").bind(clean(b.code, 8).toUpperCase(), uid).run();
+    const code = clean(b.code, 8).toUpperCase();
+    const r = await env.DB.prepare("SELECT host FROM sid_room WHERE code=?").bind(code).first();
+    if (r) {
+      const hostUid = String(r.host || "").split(":")[0];
+      if (r.host === uid || hostUid === uid) await env.DB.prepare("DELETE FROM sid_room WHERE code=?").bind(code).run();
+    }
     return J({ ok: true });
   }
   return err("Non trovato", 404);
@@ -1260,13 +1266,16 @@ async function liveSocket(req, env, url) {
   const did = clean(url.searchParams.get("did"), 40);
   if (!/^[\w-]{6,40}$/.test(did)) return err("Dispositivo non valido");
   const name = clean(url.searchParams.get("name"), 40) || "Dispositivo";
-  let id, role = "guest", kind = "u", code = "";
+  let id, role = "guest", kind = "u", code = "", roomState = null;
   if (url.searchParams.get("k") === "r") {
     code = clean(url.searchParams.get("code"), 8).toUpperCase();
-    const r = await env.DB.prepare("SELECT host FROM sid_room WHERE code=?").bind(code).first();
+    const r = await env.DB.prepare("SELECT host,state FROM sid_room WHERE code=?").bind(code).first();
     if (!r) return err("Stanza non trovata o chiusa", 404);
+    // Host = stesso utente che ha creato la stanza (il did può cambiare tra richieste).
+    const hostUid = String(r.host || "").split(":")[0];
+    role = (r.host === uid + ":" + did || hostUid === uid) ? "host" : "guest";
+    try { roomState = r.state ? JSON.parse(r.state) : null; } catch (e) { roomState = null; }
     id = env.HUB.idFromName("r:" + code);
-    role = r.host === uid + ":" + did ? "host" : "guest";
     kind = "r";
   } else if (url.searchParams.get("k") === "s") {
     // Aggiornamenti live per moderatori e admin
@@ -1280,7 +1289,14 @@ async function liveSocket(req, env, url) {
   u.search = "";
   u.searchParams.set("did", did); u.searchParams.set("name", name); u.searchParams.set("role", role);
   u.searchParams.set("kind", kind); u.searchParams.set("code", code);
-  return env.HUB.get(id).fetch(new Request(u.toString(), req));
+  const init = new Request(u.toString(), req);
+  // Passa lo stato iniziale della stanza al DO (così chi entra vede subito il brano dell'host).
+  if (kind === "r" && roomState) {
+    const h = new Headers(init.headers);
+    h.set("x-room-state", JSON.stringify(roomState));
+    return env.HUB.get(id).fetch(new Request(init, { headers: h }));
+  }
+  return env.HUB.get(id).fetch(init);
 }
 
 /** Invia un evento a tutti i moderatori e admin connessi (nuovo ticket, segnalazione, commento...). */
@@ -1310,7 +1326,13 @@ export class Hub {
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment(att);
     if (att.kind === "r") {
-      const last = await this.ctx.storage.get("last");
+      let last = await this.ctx.storage.get("last");
+      if (!last) {
+        try {
+          const h = req.headers.get("x-room-state");
+          if (h) { last = JSON.parse(h); await this.ctx.storage.put("last", last); }
+        } catch (e) { /* ignora */ }
+      }
       pair[1].send(JSON.stringify({ t: "hello", role: att.role, st: last || null, now: Date.now() }));
       this.count();
     } else if (att.kind === "u") {

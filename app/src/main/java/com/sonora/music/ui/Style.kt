@@ -45,7 +45,7 @@ val CookieShape: androidx.compose.ui.graphics.Shape = object : androidx.compose.
 enum class StyleId(val key: String, val label: String, val description: String) {
     EXPRESSIVE("expressive", "Material 3 Expressive", "Forme morbide, animazioni elastiche e colori vivaci"),
     YOU("you", "Material You", "I veri colori dinamici del tuo telefono, in stile Android"),
-    GLASS("glass", "Liquid Glass", "Trasparenze, vetro e profondità, regolabili"),
+    GLASS("glass", "Liquid Glass", "Vetro reale con sfocatura (Android 12+), trasparenze e profondità"),
     MIUIX("miuix", "MIUI", "Stile pulito e ordinato ispirato a Xiaomi/HyperOS")
 }
 

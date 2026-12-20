@@ -54,9 +54,15 @@ class LiveSocket(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val code = response?.code
-                // 401/403/404/426: inutile riprovare con gli stessi dati.
-                val fatal = code == 401 || code == 403 || code == 404 || code == 426
-                down(my, if (fatal) (response?.message?.ifBlank { null } ?: "Errore $code") else null, fatal)
+                // 401/403/404/426/503: inutile riprovare con gli stessi dati (non autorizzato o funzione non disponibile sul server).
+                val fatal = code == 401 || code == 403 || code == 404 || code == 426 || code == 503
+                val msg = when {
+                    code == 401 || code == 403 -> "Accedi di nuovo con il tuo Sonora ID"
+                    code == 503 -> "Il server non supporta ancora questa funzione (aggiorna il server)"
+                    fatal -> response?.message?.ifBlank { null } ?: "Errore $code"
+                    else -> null
+                }
+                down(my, msg, fatal)
             }
         })
     }

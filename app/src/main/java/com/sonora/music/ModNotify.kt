@@ -56,22 +56,33 @@ object ModNotify {
         )
         val bg = color(n.kind)
         val fg = if (n.kind == "warn") Color.BLACK else Color.WHITE
+        val t = title(n.kind)
         val view = RemoteViews(context.packageName, R.layout.notif_mod).apply {
             setInt(R.id.root, "setBackgroundColor", bg)
-            setTextViewText(R.id.title, title(n.kind))
+            setTextViewText(R.id.title, t)
             setTextViewText(R.id.text, n.text)
             setTextColor(R.id.title, fg)
             setTextColor(R.id.text, fg)
         }
+        val big = RemoteViews(context.packageName, R.layout.notif_mod).apply {
+            setInt(R.id.root, "setBackgroundColor", bg)
+            setTextViewText(R.id.title, t)
+            setTextViewText(R.id.text, n.text)
+            setTextColor(R.id.title, fg)
+            setTextColor(R.id.text, fg)
+            // più spazio per il messaggio intero, come le notifiche importanti
+            setInt(R.id.text, "setMaxLines", 12)
+        }
         val notif = NotificationCompat.Builder(context, CH)
             .setSmallIcon(R.drawable.ic_splash_logo)
-            .setContentTitle(title(n.kind))
+            .setContentTitle(t)
             .setContentText(n.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(n.text))
             .setColor(bg)
             .setColorized(true)
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(view)
-            .setCustomBigContentView(view)
+            .setCustomBigContentView(big)
+            .setCustomHeadsUpContentView(view)
             .setAutoCancel(true)
             .setContentIntent(open)
             .setFullScreenIntent(open, true)

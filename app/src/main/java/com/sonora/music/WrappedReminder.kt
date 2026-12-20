@@ -13,7 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.util.Calendar
 
-/** Il 10 dicembre arriva una notifica verde: il Wrapped dell'anno è pronto. */
+/** Il 20 dicembre arriva una notifica verde: il Wrapped dell'anno è pronto. */
 object WrappedReminder {
     private const val CHANNEL = "wrapped"
     private const val GREEN = 0xFF1DB954.toInt()
@@ -22,12 +22,18 @@ object WrappedReminder {
     fun schedule(context: Context) {
         val now = Calendar.getInstance()
         val at = Calendar.getInstance().apply {
-            set(now.get(Calendar.YEAR), Calendar.DECEMBER, 10, 18, 0, 0)
+            set(now.get(Calendar.YEAR), Calendar.DECEMBER, 20, 18, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
         if (at.timeInMillis <= now.timeInMillis) at.add(Calendar.YEAR, 1)
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.set(AlarmManager.RTC, at.timeInMillis, alarmIntent(context))
+        val pi = alarmIntent(context)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.timeInMillis, pi)
+            else am.set(AlarmManager.RTC_WAKEUP, at.timeInMillis, pi)
+        } catch (e: Exception) {
+            am.set(AlarmManager.RTC, at.timeInMillis, pi)
+        }
     }
 
     private fun alarmIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
@@ -50,12 +56,22 @@ object WrappedReminder {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val view = android.widget.RemoteViews(context.packageName, R.layout.notif_mod).apply {
+            setInt(R.id.root, "setBackgroundColor", GREEN)
+            setTextViewText(R.id.title, com.sonora.music.ui.tr("Il tuo Wrapped è pronto"))
+            setTextViewText(R.id.text, com.sonora.music.ui.tr("Scopri com'è stato il tuo anno in musica"))
+            setTextColor(R.id.title, android.graphics.Color.WHITE)
+            setTextColor(R.id.text, android.graphics.Color.WHITE)
+        }
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_splash_logo)
             .setContentTitle(com.sonora.music.ui.tr("Il tuo Wrapped è pronto"))
             .setContentText(com.sonora.music.ui.tr("Scopri com'è stato il tuo anno in musica"))
             .setColor(GREEN)
             .setColorized(true)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(view)
+            .setCustomBigContentView(view)
             .setAutoCancel(true)
             .setContentIntent(open)
             .build()

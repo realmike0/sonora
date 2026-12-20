@@ -82,14 +82,6 @@ fun PlayerToolsSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                 onValueChange = { vm.setSpeedPitch(vm.speed, it) }
             )
             TextButton(onClick = { vm.setSpeedPitch(1f, 1f) }) { Text(tr("Ripristina")) }
-
-            Spacer(Modifier.height(8.dp))
-            FilledTonalButton(onClick = { vm.toolsOpen = false; vm.liveOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("Sonora Connect e Ascolta insieme"))
-            }
-            FilledTonalButton(onClick = { openExternalEq(c) }, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("Equalizzatore esterno (ViPER FX…)"))
-            }
         }
     }
 }

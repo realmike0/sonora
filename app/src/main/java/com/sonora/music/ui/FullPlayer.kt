@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -275,6 +276,10 @@ fun FullPlayer(vm: PlayerViewModel, onDismiss: () -> Unit, onArtist: (String) ->
                         Spacer(Modifier.width(8.dp))
                         MorphIconButton(onClick = { vm.toolsOpen = true }, size = 44.dp, container = Color.Black.copy(alpha = 0.35f)) {
                             Icon(Icons.Rounded.Timer, contentDescription = tr("Timer e velocità"))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        MorphIconButton(onClick = { vm.liveOpen = true }, size = 44.dp, container = Color.Black.copy(alpha = 0.35f)) {
+                            Icon(Icons.Rounded.Group, contentDescription = tr("Sonora Connect e Ascolta insieme"))
                         }
                         Spacer(Modifier.width(8.dp))
                         MorphIconButton(onClick = { vm.queueOpen = true }, size = 44.dp, container = Color.Black.copy(alpha = 0.35f)) {
