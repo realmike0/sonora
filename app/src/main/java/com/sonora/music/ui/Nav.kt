@@ -38,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.matchParentSize
+import com.example.liquidglass.GlassMaterial
 
 private data class NavItem(val label: String, val icon: ImageVector)
 
@@ -61,17 +63,7 @@ fun FloatingNavBar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = 
     }
     val glass = AppStyle.glass
     val shape = RoundedCornerShape(if (glass) 32.dp else 36.dp)
-    Surface(
-        shape = shape,
-        color = if (glass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha + 0.22f).coerceIn(0.25f, 0.78f))
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = if (glass) 0.dp else 3.dp,
-        shadowElevation = if (glass) 0.dp else 10.dp,
-        border = if (glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)) else null,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-    ) {
+    val row: @Composable () -> Unit = {
         Row(
             Modifier.padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -85,6 +77,38 @@ fun FloatingNavBar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = 
                 )
             }
         }
+    }
+    val outer = modifier.fillMaxWidth().padding(horizontal = 24.dp)
+    if (glass) {
+        Surface(
+            shape = shape,
+            color = Color.Transparent,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)),
+            modifier = outer
+        ) {
+            RealLiquidGlassBox(
+                cornerRadius = 32.dp,
+                material = GlassMaterial.REGULAR,
+                refractionHeight = 8.dp,
+                bevelWidth = 16.dp,
+                dispersionStrength = 0.06f,
+                refractionFalloff = 2f,
+            ) {
+                // subtle tint over the real lens so icons stay readable
+                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha * 0.45f).coerceIn(0.08f, 0.28f))))
+                row()
+            }
+        }
+    } else {
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 3.dp,
+            shadowElevation = 10.dp,
+            modifier = outer
+        ) { row() }
     }
 }
 

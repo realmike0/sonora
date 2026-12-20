@@ -651,27 +651,36 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         roomSock?.close()
         hostSt = null
         roomCode = code; roomHost = asHost; roomCount = 0; roomMsg = null
-        roomSock = LiveSocket(getApplication(), "k=r&code=$code", onMsg = { m ->
+        roomSock = LiveSocket(getApplication(), "k=r&code=$code", onOpen = {
+            roomMsg = null
+            if (roomHost) pushState(true)
+        }, onMsg = { m ->
             when (m.optString("t")) {
                 "hello" -> {
                     val serverHost = m.optString("role") == "host"
                     // Chi ha creato la stanza resta host anche se il server ha dubbi sul device id.
-                    if (asHost) roomHost = true else roomHost = serverHost
+                    roomHost = if (asHost) true else serverHost
                     roomMsg = null
+                    roomCount = m.optInt("n", roomCount)
                     if (roomHost) pushState(true) else gotHost(m.optJSONObject("st"), m.optLong("now"))
                 }
                 "st" -> if (!roomHost) gotHost(m.optJSONObject("st"), m.optLong("now"))
                 "n" -> roomCount = m.optInt("n")
                 "closed" -> {
                     toast("La stanza è stata chiusa dall'host")
-                    roomSock?.close(); roomSock = null; roomCode = null; roomHost = false; hostSt = null
+                    val s = roomSock
+                    roomSock = null; roomCode = null; roomHost = false; hostSt = null; roomCount = 0
+                    s?.close()
                 }
+                "err" -> roomMsg = m.optString("m")
             }
         }, onDown = { fatal ->
             if (fatal == null) roomMsg = "Connessione al server in corso… (se resta così, aggiorna il server)"
             if (fatal != null) {
                 roomMsg = fatal
-                roomSock?.close(); roomSock = null; roomCode = null; roomHost = false
+                val s = roomSock
+                roomSock = null; roomCode = null; roomHost = false; hostSt = null; roomCount = 0
+                s?.close()
             }
         }).also { it.start() }
     }
@@ -688,12 +697,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun createRoom() {
+        if (roomCode != null) return
         viewModelScope.launch {
+            roomMsg = null
             try {
                 val st = myLiveState() ?: throw java.io.IOException("Avvia prima un brano")
                 val code = SonoraId.roomCreate(getApplication(), st)
                 openRoom(code, asHost = true)
-                roomHost = true // l'ho creata io: posso comandare subito
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -703,18 +713,26 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun joinRoom(code: String) {
-        openRoom(code.trim().uppercase())
+        val clean = code.trim().uppercase()
+        if (clean.length < 4) return
+        roomMsg = null
+        openRoom(clean)
     }
 
     fun leaveRoom() {
         val code = roomCode ?: return
         if (roomHost) {
             roomSock?.send(JSONObject().put("t", "close"))
-            viewModelScope.launch { delay(400L); runCatching { SonoraId.roomClose(getApplication(), code) } }
+            viewModelScope.launch { runCatching { SonoraId.roomClose(getApplication(), code) } }
         }
         val s = roomSock
-        roomSock = null; roomCode = null; roomHost = false; roomMsg = null; hostSt = null
-        viewModelScope.launch { delay(600L); s?.close() }
+        roomSock = null
+        roomCode = null
+        roomHost = false
+        roomMsg = null
+        hostSt = null
+        roomCount = 0
+        s?.close()
     }
 
     /** Chi entra nella stanza segue l'host: stesso brano, stessa posizione, play e pausa insieme. */
@@ -724,7 +742,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val now = android.os.SystemClock.elapsedRealtime()
         val target = (st.pos + if (st.playing) now - hostStAt else 0L).coerceAtLeast(0L)
         if (nowPlaying?.id != st.id) {
-            if (now - hostLoadAt < 4000L) return
+            if (now - hostLoadAt < 2500L) return
             hostLoadAt = now
             queueFromSearch = false
             c.setMediaItems(listOf(Track(st.id, st.title, st.artist, st.thumb, st.dur / 1000).toMediaItem()), 0, target)
@@ -732,9 +750,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             c.playWhenReady = st.playing
             return
         }
-        if (c.mediaItemCount > 0 && kotlin.math.abs(c.currentPosition - target) > 2000L && now - hostLoadAt > 2500L) {
+        if (c.playbackState == Player.STATE_IDLE || c.playbackState == Player.STATE_ENDED) {
+            c.prepare()
+            c.playWhenReady = st.playing
+        }
+        if (c.mediaItemCount > 0 && kotlin.math.abs(c.currentPosition - target) > 2500L && now - hostLoadAt > 2000L) {
             hostLoadAt = now
-            c.seekTo(target)
+            c.seekTo(target.coerceAtLeast(0L))
         }
         if (c.playWhenReady != st.playing) c.playWhenReady = st.playing
     }

@@ -44,9 +44,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -480,18 +482,7 @@ private fun SearchField(vm: PlayerViewModel) {
 private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
     val np = vm.nowPlaying ?: return
     val shape = RoundedCornerShape(if (AppStyle.glass) 28.dp else 32.dp)
-    Surface(
-        onClick = onOpen,
-        color = if (AppStyle.glass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha + 0.28f).coerceIn(0.35f, 0.86f))
-                else MaterialTheme.colorScheme.secondaryContainer,
-        shape = shape,
-        tonalElevation = if (AppStyle.glass) 0.dp else 2.dp,
-        shadowElevation = if (AppStyle.glass) 0.dp else 8.dp,
-        border = if (AppStyle.glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)) else null,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-    ) {
+    val playerContent: @Composable () -> Unit = {
         Column {
             Row(
                 Modifier.padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 8.dp),
@@ -528,6 +519,41 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
             )
         }
+    }
+    val outerMod = Modifier
+        .fillMaxWidth()
+        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+    if (AppStyle.glass) {
+        Surface(
+            onClick = onOpen,
+            color = Color.Transparent,
+            shape = shape,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = AppStyle.glassBorder)),
+            modifier = outerMod
+        ) {
+            RealLiquidGlassBox(
+                cornerRadius = 28.dp,
+                material = com.example.liquidglass.GlassMaterial.REGULAR,
+                refractionHeight = 8.dp,
+                bevelWidth = 16.dp,
+                dispersionStrength = 0.06f,
+                refractionFalloff = 2f,
+            ) {
+                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha * 0.45f).coerceIn(0.10f, 0.30f))))
+                playerContent()
+            }
+        }
+    } else {
+        Surface(
+            onClick = onOpen,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = shape,
+            tonalElevation = 2.dp,
+            shadowElevation = 8.dp,
+            modifier = outerMod
+        ) { playerContent() }
     }
 }
 

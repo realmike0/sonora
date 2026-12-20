@@ -17,7 +17,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew && ./gradlew assembleRelease --stacktrace
+      - run: chmod +x gradlew && ./gradlew assembleDebug assembleRelease --stacktrace
 
       - name: Nome versione
         id: ver
@@ -27,6 +27,9 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "Sonora-v$V.apk"
           cp framework/build/outputs/apk/release/framework-release.apk SonoraFramework.apk
           cp admin/build/outputs/apk/release/admin-release.apk SonoraAdmin.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "Sonora-v$V-debug.apk"
+          cp framework/build/outputs/apk/debug/framework-debug.apk SonoraFramework-debug.apk
+          cp admin/build/outputs/apk/debug/admin-debug.apk SonoraAdmin-debug.apk
 
       # Tutti e 3 gli APK restano scaricabili da Actions (solo per te, 14 giorni).
       - uses: actions/upload-artifact@v4
@@ -37,6 +40,15 @@ jobs:
             Sonora-v${{ steps.ver.outputs.v }}.apk
             SonoraFramework.apk
             SonoraAdmin.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sonora-debug-apk
+          retention-days: 14
+          path: |
+            Sonora-v${{ steps.ver.outputs.v }}-debug.apk
+            SonoraFramework-debug.apk
+            SonoraAdmin-debug.apk
 
       # Release disabilitata: lascia solo l'artifact su Actions (niente release GitHub).
       # - uses: softprops/action-gh-release@v2
