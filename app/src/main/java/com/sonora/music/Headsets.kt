@@ -92,6 +92,72 @@ object Headsets {
         return HeadsetInfo(name, kind)
     }
 
+    /** Nome leggibile da un dispositivo BT (gestisce il caso in cui il nome non è esposto). */
+    private fun btName(context: Context, dev: android.bluetooth.BluetoothDevice): String {
+        val n = try { dev.name } catch (e: SecurityException) { null }
+        return n?.takeIf { it.isNotBlank() } ?: "Dispositivo Bluetooth"
+    }
+
+    /** Classifica da nome/classe Bluetooth (usato soprattutto su Android < 12). */
+    fun classifyName(context: Context, name: String, deviceClass: Int? = null): HeadsetInfo {
+        val safe = name.ifBlank { "Dispositivo audio" }
+        val kind = byName(safe) ?: when (deviceClass) {
+            BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO,
+            BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE -> DeviceKind.CAR
+            BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER,
+            BluetoothClass.Device.AUDIO_VIDEO_PORTABLE_AUDIO,
+            BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO -> DeviceKind.SPEAKER
+            BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES -> DeviceKind.HEADPHONES
+            BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET -> DeviceKind.EARBUDS
+            else -> DeviceKind.HEADPHONES
+        }
+        return HeadsetInfo(safe, kind)
+    }
+
+    /**
+     * Ricerca robusta del dispositivo connesso.
+     * - Android 12+ (S): preferisce i controlli/media routing (AudioDeviceInfo) perché riflette l'uscita attiva.
+     * - Android < 12: usa direttamente i dispositivi Bluetooth A2DP/Headset (nome BT affidabile), perché
+     *   i "controlli multimediali/output switcher" moderni non ci sono e AudioDeviceInfo può essere incompleto.
+     */
+    @SuppressLint("MissingPermission")
+    fun detect(context: Context, am: AudioManager): HeadsetInfo? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val d = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { isHeadsetDevice(it) }
+            if (d != null) return classify(context, d)
+        }
+        // Fallback (e percorso principale < Android 12): nome dal Bluetooth connesso.
+        val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        if (hasBtPerm) {
+            try {
+                val bm = context.getSystemService(BluetoothManager::class.java)
+                val adapter = bm?.adapter
+                val profiles = listOf(android.bluetooth.BluetoothProfile.A2DP, android.bluetooth.BluetoothProfile.HEADSET)
+                for (p in profiles) {
+                    val connected = try { bm?.getConnectedDevices(p).orEmpty() } catch (e: Exception) { emptyList() }
+                    val dev = connected.firstOrNull() ?: continue
+                    return classifyName(context, btName(context, dev), dev.bluetoothClass?.deviceClass)
+                }
+                // Ultimo tentativo: device bonded connesso via nome (alcuni OEM)
+                val bonded = adapter?.bondedDevices.orEmpty()
+                if (bonded.isNotEmpty()) {
+                    // Se l'audio è instradato a BT ma non troviamo il profilo, prendi il bonded più plausibile.
+                    val audioBt = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                    if (audioBt) {
+                        val dev = bonded.firstOrNull()
+                        if (dev != null) return classifyName(context, btName(context, dev), dev.bluetoothClass?.deviceClass)
+                    }
+                }
+            } catch (_: Exception) {
+                // nessun permesso o BT non disponibile
+            }
+        }
+        // Ultimo fallback: scan classico (funziona per jack/usb e a volte BT)
+        val d = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { isHeadsetDevice(it) }
+        return d?.let { classify(context, it) }
+    }
+
     private fun byName(name: String): DeviceKind? {
         val n = " ${name.lowercase()} "
         return when {
@@ -192,29 +258,40 @@ object Headsets {
     }
 
     /**
-     * Notifica "dispositivo collegato" in stile Material (come quella del timer dell'orologio) ma blu:
-     * titolo, nome del dispositivo e il pulsante di testo "Inizia ad ascoltare".
-     * È la notifica del servizio in primo piano, perciò Android la colora davvero.
+     * Notifica "dispositivo collegato": colore pieno (tutta blu), come le altre notifiche importanti.
      */
     fun connectedNotification(context: Context, info: HeadsetInfo): Notification {
         ensureChannels(context)
-        val large = try {
-            BitmapFactory.decodeResource(context.resources, frameRes(context, info.kind, (1..2).random(), 6))
-        } catch (e: Exception) {
-            null
-        }
         val start = PendingIntent.getService(
             context, 1,
             Intent(context, HeadsetService::class.java).setAction(ACTION_START_FAVORITES),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val view = RemoteViews(context.packageName, R.layout.notif_mod).apply {
+            setInt(R.id.root, "setBackgroundColor", BLUE)
+            setTextViewText(R.id.title, info.kind.title)
+            setTextViewText(R.id.text, info.name + "  •  Tocca \"Inizia ad ascoltare\"")
+            setTextColor(R.id.title, android.graphics.Color.WHITE)
+            setTextColor(R.id.text, android.graphics.Color.WHITE)
+        }
+        val big = RemoteViews(context.packageName, R.layout.notif_mod).apply {
+            setInt(R.id.root, "setBackgroundColor", BLUE)
+            setTextViewText(R.id.title, info.kind.title)
+            setTextViewText(R.id.text, info.name + "\nTocca \"Inizia ad ascoltare\" per avviare la musica.")
+            setTextColor(R.id.title, android.graphics.Color.WHITE)
+            setTextColor(R.id.text, android.graphics.Color.WHITE)
+            setInt(R.id.text, "setMaxLines", 6)
+        }
         return NotificationCompat.Builder(context, CH_HEADSET)
             .setSmallIcon(R.drawable.ic_splash_logo)
             .setContentTitle(info.kind.title)
             .setContentText(info.name)
-            .setLargeIcon(large)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(info.name))
             .setColor(BLUE)
             .setColorized(true)
+            .setCustomContentView(view)
+            .setCustomBigContentView(big)
+            .setCustomHeadsUpContentView(view)
             .setContentIntent(openApp(context))
             .addAction(0, "Inizia ad ascoltare", start)
             .setOngoing(true)
@@ -230,6 +307,7 @@ object Headsets {
 class HeadsetService : Service() {
 
     private var callback: AudioDeviceCallback? = null
+    private var btReceiver: BroadcastReceiver? = null
     private var lastKey: String? = null
     private var lastTime = 0L
     private val handler = Handler(Looper.getMainLooper())
@@ -258,6 +336,18 @@ class HeadsetService : Service() {
         }
     }
 
+    private fun handleDetected(source: String) {
+        if (AppState.visible) return // l'app è aperta: ci pensa lei
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val info = Headsets.detect(this, am) ?: return
+        val now = System.currentTimeMillis()
+        // Un dispositivo può annunciarsi più volte di fila: una sola notifica.
+        if (info.name == lastKey && now - lastTime < 20_000L) return
+        lastKey = info.name
+        lastTime = now
+        showConnected(info)
+    }
+
     override fun onCreate() {
         super.onCreate()
         Headsets.ensureChannels(this)
@@ -269,21 +359,40 @@ class HeadsetService : Service() {
         }
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val cb = object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                val dev = addedDevices.firstOrNull { Headsets.isHeadsetDevice(it) } ?: return
-                if (AppState.visible) return // l'app è aperta: ci pensa lei
-                val info = Headsets.classify(this@HeadsetService, dev)
-                val now = System.currentTimeMillis()
-                // Un dispositivo può annunciarsi più volte di fila: una sola notifica.
-                if (info.name == lastKey && now - lastTime < 20_000L) return
-                lastKey = info.name
-                lastTime = now
-                showConnected(info)
+
+        // Android 12+: uso i controlli/uscite audio (AudioDeviceCallback). È il modo affidabile con l'output switcher.
+        // Android < 12: mi affido soprattutto agli eventi Bluetooth (nome dispositivo) perché i controlli moderni non ci sono.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    if (addedDevices.none { Headsets.isHeadsetDevice(it) }) return
+                    handleDetected("audio")
+                }
+            }
+            callback = cb
+            am.registerAudioDeviceCallback(cb, handler)
+        }
+
+        // Fallback/primario per <12: ascolto connessione BT e leggo il nome dal Bluetooth.
+        val br = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED,
+                    android.bluetooth.BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
+                    AudioManager.ACTION_HEADSET_PLUG -> {
+                        // piccolo ritardo: l'uscita audio diventa attiva subito dopo la connessione
+                        handler.postDelayed({ handleDetected("bt") }, 800)
+                    }
+                }
             }
         }
-        callback = cb
-        am.registerAudioDeviceCallback(cb, handler)
+        btReceiver = br
+        val f = android.content.IntentFilter().apply {
+            addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(AudioManager.ACTION_HEADSET_PLUG)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(br, f, RECEIVER_NOT_EXPORTED) else registerReceiver(br, f)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -307,6 +416,7 @@ class HeadsetService : Service() {
         callback?.let {
             (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(it)
         }
+        btReceiver?.let { runCatching { unregisterReceiver(it) } }
         super.onDestroy()
     }
 }

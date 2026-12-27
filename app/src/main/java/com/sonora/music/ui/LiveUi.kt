@@ -82,7 +82,7 @@ fun LiveSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
             if (vm.connectOn) {
                 if (vm.liveDevices.isEmpty()) {
                     Text(
-                        tr("Nessun altro dispositivo rilevato. Apri Sonora sull'altro telefono, accedi con lo stesso Sonora ID e accendi Connect."),
+                        tr("Nessun altro dispositivo rilevato. Su entrambi i telefoni: accedi con lo stesso Sonora ID, apri Sonora e accendi Connect. (Serve anche il server aggiornato.)"),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

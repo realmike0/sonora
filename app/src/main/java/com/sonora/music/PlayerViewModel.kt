@@ -618,7 +618,48 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!SonoraId.signedIn) continue
                 if (connectOn && connSock == null) startConnect()
                 pushState()
-                if (roomCode != null && !roomHost) followHost()
+
+                // Fallback REST per Sonora Connect (utile se il WebSocket/HUB non è disponibile sul server).
+                if (connectOn) {
+                    val ws = connSock
+                    if (ws == null || !ws.connected) {
+                        try {
+                            val r = SonoraId.livePing(getApplication(), myLiveState())
+                            devMap.clear(); r.devices.forEach { devMap[it.did] = it }
+                            liveDevices = devMap.values.toList()
+                            r.cmds.forEach { (cmd, arg) -> runRemote(cmd, arg) }
+                            if (liveError == "Riconnessione…") liveError = null
+                        } catch (_: Exception) {
+                            // silenzioso: riprova al prossimo giro
+                        }
+                    }
+                }
+
+                // Fallback REST per Ascolta insieme.
+                val code = roomCode
+                if (code != null) {
+                    val ws = roomSock
+                    if (roomHost) {
+                        // Host: se il WebSocket non è connesso, pubblico lo stato via REST.
+                        if (ws == null || !ws.connected) {
+                            try { myLiveState()?.let { SonoraId.roomSet(getApplication(), code, it) } } catch (_: Exception) { }
+                        }
+                    } else {
+                        // Guest: sincronizza anche senza WebSocket.
+                        followHost()
+                        if (ws == null || !ws.connected) {
+                            try {
+                                val info = SonoraId.roomGet(getApplication(), code)
+                                info.state?.let { st ->
+                                    val age = (info.now - st.at).coerceAtLeast(0L)
+                                    hostSt = st.copy(pos = st.pos + if (st.playing) age else 0L)
+                                    hostStAt = android.os.SystemClock.elapsedRealtime()
+                                    followHost()
+                                }
+                            } catch (_: Exception) { }
+                        }
+                    }
+                }
             }
         }
     }
@@ -716,7 +757,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val clean = code.trim().uppercase()
         if (clean.length < 4) return
         roomMsg = null
-        openRoom(clean)
+        openRoom(clean, asHost = false)
+        // Fallback REST: se il WebSocket tarda/non arriva, il guest si sincronizza comunque.
+        viewModelScope.launch {
+            try {
+                val info = SonoraId.roomGet(getApplication(), clean)
+                if (roomCode == clean && !roomHost) {
+                    info.state?.let { st ->
+                        val age = (info.now - st.at).coerceAtLeast(0L)
+                        hostSt = st.copy(pos = st.pos + if (st.playing) age else 0L)
+                        hostStAt = android.os.SystemClock.elapsedRealtime()
+                        followHost()
+                    }
+                }
+            } catch (_: Exception) {
+                // il WS riproverà
+            }
+        }
     }
 
     fun leaveRoom() {
