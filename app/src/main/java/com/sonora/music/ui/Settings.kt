@@ -587,9 +587,9 @@ private fun StyleSection() {
             Spacer(Modifier.height(4.dp))
             Text(tr("Personalizza Liquid Glass"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             GlassSlider(tr("Trasparenza"), AppStyle.glassAlpha, 0.08f..0.60f) { AppStyle.setGlassAlpha(context, it) }
-            GlassSlider(tr("Intensità sfocatura"), AppStyle.glassBlur, 0f..40f) { AppStyle.setGlassBlur(context, it) }
+            GlassSlider(tr("Rifrazione e dispersione"), AppStyle.glassBlur, 0f..40f) { AppStyle.setGlassBlur(context, it) }
             GlassSlider(tr("Bordo vetro"), AppStyle.glassBorder, 0f..0.45f) { AppStyle.setGlassBorder(context, it) }
-            Text(tr("Modifica in tempo reale l'effetto vetro (trasparenza, sfocatura e bordo)."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Vetro reale con lente AGSL: modifica in tempo reale tinta, rifrazione e bordo luminoso."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 

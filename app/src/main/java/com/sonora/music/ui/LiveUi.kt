@@ -80,6 +80,57 @@ fun LiveSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                 Switch(checked = vm.connectOn, onCheckedChange = { vm.setConnect(it) })
             }
             if (vm.connectOn) {
+                // Stile Spotify Connect: prima si collega al dispositivo, POI compaiono i comandi.
+                val target = vm.connectTarget
+                val targetDev = vm.liveDevices.firstOrNull { it.did == target }
+                if (target != null) {
+                    val connected = vm.connectLink == com.sonora.music.PlayerViewModel.ConnectLink.Connected
+                    val name = targetDev?.name ?: tr("Dispositivo")
+                    val st = targetDev?.state
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!connected) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp), strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            } else {
+                                Artwork(st?.thumb, Modifier.size(46.dp), RoundedCornerShape(12.dp), px = 128)
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (connected) tr("Connesso") + (st?.let { " · " + it.title } ?: "")
+                                    else tr("Connessione al dispositivo…"),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            // I comandi si mostrano SOLO quando il dispositivo è connesso.
+                            if (connected) {
+                                IconButton(onClick = { vm.sendRemote(target, "prev") }) { Icon(Icons.Rounded.SkipPrevious, null) }
+                                IconButton(onClick = { vm.sendRemote(target, "toggle") }) {
+                                    Icon(if (st?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
+                                }
+                                IconButton(onClick = { vm.sendRemote(target, "next") }) { Icon(Icons.Rounded.SkipNext, null) }
+                            }
+                        }
+                    }
+                    if (!connected) {
+                        Text(
+                            tr("Si collega automaticamente quando il dispositivo torna attivo; i comandi appariranno dopo la connessione."),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (vm.liveDevices.isEmpty()) {
                     Text(
                         tr("Nessun altro dispositivo rilevato. Su entrambi i telefoni: accedi con lo stesso Sonora ID, apri Sonora e accendi Connect. (Serve anche il server aggiornato.)"),
@@ -88,6 +139,7 @@ fun LiveSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                 }
                 vm.liveDevices.forEach { d ->
                     val st = d.state
+                    val selected = vm.connectTarget == d.did
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -102,11 +154,9 @@ fun LiveSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { vm.sendRemote(d.did, "prev") }) { Icon(Icons.Rounded.SkipPrevious, null) }
-                        IconButton(onClick = { vm.sendRemote(d.did, "toggle") }) {
-                            Icon(if (st?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
+                        TextButton(onClick = { vm.selectConnectDevice(d.did) }) {
+                            Text(if (selected) tr("Connesso") else tr("Connetti"))
                         }
-                        IconButton(onClick = { vm.sendRemote(d.did, "next") }) { Icon(Icons.Rounded.SkipNext, null) }
                     }
                 }
                 vm.liveError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -146,6 +196,9 @@ fun LiveSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                         if (vm.roomCount > 0) "  •  " + vm.roomCount else "",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                vm.roomSync?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
                 OutlinedTextButtonLike(if (vm.roomHost) tr("Chiudi la stanza") else tr("Esci dalla stanza")) { vm.leaveRoom() }
             }
             vm.roomMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

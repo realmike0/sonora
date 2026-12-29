@@ -282,6 +282,15 @@ object Headsets {
             setTextColor(R.id.text, android.graphics.Color.WHITE)
             setInt(R.id.text, "setMaxLines", 6)
         }
+        // Pulsante dentro la notifica: mantiene il colore pieno e rende cliccabile l'azione
+        // anche quando le notifiche usano una custom view (dove addAction può non comparire).
+        listOf(view, big).forEach { rv ->
+            rv.setViewVisibility(R.id.action, android.view.View.VISIBLE)
+            rv.setInt(R.id.action, "setBackgroundColor", BLUE)
+            rv.setTextViewText(R.id.action, "▶  Inizia ad ascoltare")
+            rv.setTextColor(R.id.action, android.graphics.Color.WHITE)
+            rv.setOnClickPendingIntent(R.id.action, start)
+        }
         return NotificationCompat.Builder(context, CH_HEADSET)
             .setSmallIcon(R.drawable.ic_splash_logo)
             .setContentTitle(info.kind.title)

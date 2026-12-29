@@ -96,7 +96,7 @@ fun FloatingNavBar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = 
                 refractionFalloff = 2f,
             ) {
                 // subtle tint over the real lens so icons stay readable
-                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha * 0.45f).coerceIn(0.08f, 0.28f))))
+                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha * 0.25f).coerceIn(0.06f, 0.18f))))
                 row()
             }
         }

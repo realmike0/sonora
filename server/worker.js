@@ -619,6 +619,7 @@ function cleanState(st) {
   return {
     id: st.id.slice(0, 20), title: clean(st.title, 200), artist: clean(st.artist, 200), thumb: clean(st.thumb, 400),
     pos: Math.max(0, +st.pos || 0), dur: Math.max(0, +st.dur || 0), playing: !!st.playing,
+    syncAt: Math.max(0, +st.syncAt || 0),
   };
 }
 function cleanTracks(arr, max) {
@@ -1378,10 +1379,19 @@ export class Hub {
         if (!sent) ws.send(JSON.stringify({ t: "err", m: "Dispositivo non raggiungibile" }));
       }
     } else if (att.kind === "r") {
+      if (m.t === "ready" && att.role !== "host") {
+        this.others(ws, { t: "ready", did: att.did, name: att.name });
+        return;
+      }
+      if (m.t === "sync" && att.role !== "host") {
+        this.others(ws, { t: "sync", startAt: Math.max(0, +m.startAt || 0), did: att.did });
+        return;
+      }
       if (att.role !== "host") return;
       if (m.t === "state") {
         const st = cleanState(m.state);
         if (!st) return;
+        st.syncAt = Math.max(0, +m.syncAt || 0);
         const last = { ...st, at: Date.now() };
         await this.ctx.storage.put("last", last);
         this.others(ws, { t: "st", st: last, now: Date.now() });

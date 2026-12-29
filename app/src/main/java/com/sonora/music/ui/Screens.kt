@@ -59,6 +59,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -320,6 +321,18 @@ private fun TopBar(vm: PlayerViewModel) {
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
             modifier = Modifier.weight(1f)
         )
+        // Accesso rapido a Sonora Connect / Ascolta insieme, anche senza aprire il player.
+        androidx.compose.material3.IconButton(onClick = { vm.liveOpen = true }) {
+            Box {
+                Icon(Icons.Rounded.Group, contentDescription = tr("Connect e Ascolta insieme"))
+                if (vm.roomCode != null || vm.connectLink == com.sonora.music.PlayerViewModel.ConnectLink.Connected) {
+                    Box(
+                        Modifier.size(8.dp).align(Alignment.TopEnd)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                }
+            }
+        }
         ProfileButton(vm)
     }
 }
@@ -540,7 +553,7 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
                 dispersionStrength = 0.06f,
                 refractionFalloff = 2f,
             ) {
-                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha * 0.45f).coerceIn(0.10f, 0.30f))))
+                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (AppStyle.glassAlpha * 0.25f).coerceIn(0.06f, 0.18f))))
                 playerContent()
             }
         }

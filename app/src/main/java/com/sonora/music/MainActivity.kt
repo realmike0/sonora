@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         AppState.visible = true
         SonoraId.pull(this)
+        vm.onAppForeground()
     }
 
     override fun onStop() {

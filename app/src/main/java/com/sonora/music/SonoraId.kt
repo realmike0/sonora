@@ -348,7 +348,7 @@ object SonoraId {
         val id: String, val title: String, val artist: String, val thumb: String?,
         val pos: Long, val dur: Long, val playing: Boolean, val at: Long = 0L
     )
-    data class LiveDevice(val did: String, val name: String, val state: LiveState?)
+    data class LiveDevice(val did: String, val name: String, val state: LiveState?, val last: Long = 0L)
     data class LivePing(val now: Long, val devices: List<LiveDevice>, val cmds: List<Pair<String, String>>)
     data class RoomInfo(val now: Long, val host: Boolean, val state: LiveState?)
     data class SharedPl(val id: String, val author: String, val name: String, val descr: String, val count: Int, val saves: Int, val mine: Boolean)
@@ -374,7 +374,7 @@ object SonoraId {
             r.optLong("now"),
             (0 until d.length()).map { i ->
                 val o = d.getJSONObject(i)
-                LiveDevice(o.optString("did"), o.optString("name"), liveState(o.optJSONObject("state")))
+                LiveDevice(o.optString("did"), o.optString("name"), liveState(o.optJSONObject("state")), o.optLong("last"))
             },
             (0 until k.length()).map { i -> k.getJSONObject(i).let { it.optString("cmd") to it.optString("arg") } }
         )
@@ -392,8 +392,9 @@ object SonoraId {
         return RoomInfo(r.optLong("now"), r.optBoolean("host"), liveState(r.optJSONObject("state")))
     }
 
-    suspend fun roomSet(c: Context, code: String, st: LiveState) {
-        call(c, "POST", "/v1/live/room/set", JSONObject().put("code", code).put("state", st.json()), auth = true)
+    suspend fun roomSet(c: Context, code: String, st: LiveState, syncAt: Long = 0L) {
+        val body = JSONObject().put("code", code).put("state", st.json().put("syncAt", syncAt))
+        call(c, "POST", "/v1/live/room/set", body, auth = true)
     }
 
     suspend fun roomClose(c: Context, code: String) {

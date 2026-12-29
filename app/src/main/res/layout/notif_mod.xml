@@ -23,4 +23,11 @@
         android:layout_marginTop="2dp"
         android:maxLines="3"
         android:textSize="13sp" />
+
+    <Button
+        android:id="@+id/action"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:visibility="gone" />
 </LinearLayout>
